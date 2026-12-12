@@ -80,6 +80,31 @@ pub struct Session {
     dir: PathBuf,
 }
 
+struct LaunchLock(File);
+
+impl Drop for LaunchLock {
+    fn drop(&mut self) {
+        // A parallel fork can retain a duplicate until exec. End the critical
+        // section explicitly instead of waiting for the last descriptor to close.
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn playback_lock_ends_even_if_a_duplicate_handle_remains_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let session = Session {
+        dir: temp.path().join("run"),
+    };
+    let guard = session.lock().unwrap();
+    let duplicate = guard.0.try_clone().unwrap();
+    assert!(session.lock().is_err());
+    drop(guard);
+    let _next = session.lock().unwrap();
+    drop(duplicate);
+}
+
 pub fn executable() -> Result<PathBuf> {
     if let Some(value) = std::env::var_os("MZK_MPV") {
         let path = PathBuf::from(value);
@@ -136,7 +161,7 @@ impl Session {
         })
     }
 
-    fn lock(&self) -> Result<File> {
+    fn lock(&self) -> Result<LaunchLock> {
         platform::secure_dir(&self.dir)?;
         let file = OpenOptions::new()
             .create(true)
@@ -146,7 +171,7 @@ impl Session {
             .open(self.dir.join("launch.lock"))?;
         file.try_lock()
             .context("another mzk invocation is changing playback; try again when it finishes")?;
-        Ok(file)
+        Ok(LaunchLock(file))
     }
 
     fn read_state(&self) -> Result<Option<State>> {
