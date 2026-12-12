@@ -1,42 +1,63 @@
 # mzk
 
-无界面的音乐点播 CLI：用一条命令搜索 Jamendo，按字符匹配与加权随机选择歌曲，退出 CLI 后由 mpv 继续播放。
+用 Windows 系统托盘或命令行点歌。两个入口共用一个独立的 mpv，可以在终端选歌，再从托盘暂停、继续或停止。
 
 [English](README.md) · [发行版本](https://github.com/styayur/mzk/releases) · [验证记录](docs/VERIFICATION.md)
 
-**0.1.0-alpha.1 · Alpha · Windows / Linux x86-64。** 已实现离线逻辑与模拟 IPC 生命周期测试；真实 mpv 播放、扬声器输出尚未验证。实际执行结果以[验证记录](docs/VERIFICATION.md)为准。
+**[0.1.0-alpha.2](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.2) · Alpha。** 下载并解压对应平台的 ZIP 文件。Windows 与 Linux x86-64 都有 CLI，Windows 版另含系统托盘程序。真实在线串流和扬声器输出尚未验证。
 
-## 功能
+## 从桌面开始
 
-- 唯一业务命令 `mzk p <text>`，另有标准帮助和版本。所有文字按普通 Unicode 字符串处理，不使用 LLM 或意图识别。
-- NFKC 与小写规范化，按字素簇计算字符重合、连续片段、编辑距离和子序列匹配。
-- 过滤低分候选后加权随机抽取；首次使用完整原文搜索，必要时最多追加一次连续片段搜索。
-- 仅管理一个无界面的 mpv，验证本地 IPC 进程身份，确认加载及播放状态后才报告成功，歌曲结束后退出。
-- 无数据库、历史、下载、遥测、账号、GUI、TUI 或独立守护进程。
+1. 安装可信的 [mpv](https://mpv.io/installation/) **0.40 或更新版本**，需要音频输出和 JSON IPC。将目录加入 PATH，或把 `MZK_MPV` 设为可执行文件的绝对路径。Windows 可用「编辑账户的环境变量」设置，修改后重新启动 mzk。程序不下载也不附带 mpv。
+2. 双击 `mzk-tray.exe`。在「本地曲库」点「添加目录」选择自己的音乐文件夹。无需终端、账号或 Jamendo ID。也可以从任意 Windows 终端运行 `mzk tray`。
+3. 输入歌名、歌手或专辑后回车，双击结果播放。输入框留空再搜索可重新扫描全部目录。「上一首」「下一首」在本页按顺序切换，「本地随机」从全部本地歌曲中抽取一首。每次播放一首，结束后 mpv 自动退出。
+4. 关闭窗口或按 Esc 收起到通知区域。左键托盘图标或再次启动可打开曲库，右键可控制播放。选择「退出托盘」会保留当前播放。要停止音乐，请先点「停止」。
 
-## 安装与首次运行
+界面根据 Windows 显示语言使用中文或英文。托盘不自动开机启动。配置 Jamendo 后，可以用下拉框切换到在线搜索、周热门或标签，查看署名和授权链接。
 
-自行安装可信的 [mpv](https://mpv.io/installation/) **0.40 或更新版本**，需支持音频输出及 JSON IPC。程序不会下载 mpv，发行包也不包含它。将其目录加入绝对 PATH，或通过 `MZK_MPV` 指定可信可执行文件的绝对路径。Windows 程序未签名；CI 发行目标为 Windows MSVC 和 Linux GNU x86-64，其他系统暂不支持。
+## 本地曲库与播放控制
 
-从[发行页](https://github.com/styayur/mzk/releases)下载压缩包，与相邻校验文件比较 SHA-256 后解压，将目录加入 PATH。在 [Jamendo 开发者门户](https://devportal.jamendo.com/)登记自己的应用、接受条款，并设置客户端 ID。当前音源集成仅面向**个人非商业收听**；MIT 仅覆盖程序，不覆盖 API 或音乐。使用前阅读[音源条件](docs/PROVIDER.md)。
+命令可在 PowerShell、命令提示符、Windows Terminal 中的其他 Shell 或 Linux 终端使用。将示例路径换成自己的音乐目录。
 
-```powershell
-$env:JAMENDO_CLIENT_ID = 'your_registered_client_id'
-# mpv 不在 PATH 时可设置：
-$env:MZK_MPV = 'C:\Tools\mpv\mpv.exe'
-mzk p "Clair de lune"
-mzk p "segmentation fault"
-mzk p "我希望明天是晴天"
+```text
+mzk library add "D:\Music"
+mzk library list
+mzk local
+mzk local "月光"
+mzk local "月光" --play 1
+mzk local --page 2
+mzk local --shuffle
+mzk player status
+mzk player pause
+mzk player resume
+mzk player toggle
+mzk player stop
+mzk library remove "D:\Music"
 ```
 
-```sh
-export JAMENDO_CLIENT_ID='your_registered_client_id'
-mzk p 'Clair de lune'
-```
+Linux 可用 `mzk library add "$HOME/Music"`。每页 40 首，编号从 1 开始，跨页连续。`--play` 使用相同查询和当前文件列表里的编号。文件变动后请重新查看编号。也可以用 `mzk local "月光" --shuffle` 从匹配项里随机选一首。移出目录只修改曲库配置，保留磁盘上的音乐。
 
-示例均为普通查询，不保证曲库有对应内容。整个输入须引用为一个参数，元字符遵循 Shell 引用规则。搜索帮助类字符串可用 `mzk p -- '--help'`。空白输入、超过 256 字素簇或 4096 UTF-8 字节会被拒绝。`.env.example` 只是说明，程序不会自动读取 `.env`。
+- 每次搜索按需扫描，支持 MP3、FLAC、WAV、M4A、AAC、Ogg、Opus 等扩展名。实际解码取决于 mpv。识别 `歌手 - 曲名.flac`、`歌手/专辑/01 曲名.mp3` 等命名，暂不解析内嵌标签。
+- 支持 Unicode 规范化和大小写归一，优先精确匹配。最多 64 个目录、32 层子目录，超过 100,000 个条目会提示缩小范围。跳过链接、重解析点和播放列表。Windows 请选择本地盘符路径。
+- 只选可信的音乐目录。本地搜索不会将文件名或关键词发送给 Jamendo。控制播放无需客户端 ID，也不会按进程名称查找或结束其他播放器。
 
-成功时输出真实曲目信息及必要署名。以下仅为格式示意，**不是实测播放结果**：
+## Jamendo 在线曲库
+
+在 [Jamendo 开发者门户](https://devportal.jamendo.com/)注册应用，接受条款并将自己的客户端 ID 设为 `JAMENDO_CLIENT_ID`。从桌面启动时请使用用户环境变量。程序不自动读取 `.env` 文件。此集成仅供**个人非商业收听**，使用前请阅读[音源条件](docs/PROVIDER.md)。
+
+| 操作 | 命令 |
+| --- | --- |
+| 原有的一键点歌 | `mzk p "Clair de lune"` |
+| 浏览搜索结果 | `mzk search "piano" --page 2` |
+| 本周热门，每位歌手一首 | `mzk discover` |
+| 按风格或乐器浏览 | `mzk discover jazz` |
+| 播放指定曲目 | `mzk track <ID>`，将占位符替换为结果中的数字 ID |
+
+浏览每页只发一个请求，最多返回 40 首。保留提供方顺序，过滤缺失署名、不受信任的流地址和不支持的许可。Jamendo 以独立音乐为主，无法保证收录特定歌手或作品。
+
+`mzk p` 仍按原始 Unicode 文本搜索，按字符重合、连续片段、编辑距离和子序列评分，再加权随机选曲。没有合格结果时最多追加一次片段搜索。没有语义推断。整段输入须作为一个参数传入，例如 `mzk p -- "--help"`。拒绝空白、超过 256 个字素簇或 4096 个 UTF-8 字节的搜索词。
+
+成功播放后显示实际曲目信息。以下仅为在线曲目的输出格式示例。
 
 ```text
 playing Artist — Track
@@ -44,45 +65,34 @@ Jamendo · https://www.jamendo.com/track/TRACK_ID
 License: https://creativecommons.org/licenses/by/4.0/ (unmodified stream)
 ```
 
-退出码：0 成功，1 运行错误，2 参数错误。`MZK_DIAGNOSTICS=1` 可在 stderr 显示阶段耗时、请求次数及是否复用；不输出查询、客户端 ID 或流地址。
+## 从源码构建与测试
 
-源码安装需要 Rust stable 与本地链接器：Windows MSVC 构建工具/SDK，或 Linux C 编译器及 CMake。
+需要 Rust stable 和本地构建工具。CI 目标为 Windows MSVC 和 Linux GNU x86-64。Windows 需要 MSVC 构建工具及 SDK，Linux 需要 C 编译器和 CMake。
 
 ```sh
 git clone https://github.com/styayur/mzk.git
 cd mzk
 cargo build --release --locked --bin mzk
-cargo install --path . --locked --bin mzk
+# Windows
+cargo build --release --locked --bin mzk-tray
 ```
 
-## 测试与平台
+程序在 `target/release`。将目录加入 PATH 即可在其他目录使用 CLI。Windows 程序未签名。使用[发行包](https://github.com/styayur/mzk/releases)时，请核对对应的 SHA-256 校验文件。
 
 ```sh
 cargo fmt --all -- --check
 cargo check --locked --all-targets --all-features
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-targets --all-features
-cargo build --release --locked --bin mzk
 ```
 
-[CI](https://github.com/styayur/mzk/actions/workflows/ci.yml) 在 Windows 与 Linux 执行这些检查。`test-support` 只构建离线测试使用的模拟播放器，发行包只含 `mzk`。Mock 不代表真实网络或音频验证；已有 mpv 的可选集成测试见[验证记录](docs/VERIFICATION.md)。
+[CI](https://github.com/styayur/mzk/actions/workflows/ci.yml) 执行双平台检查。`test-support` 的模拟播放器不会进入发行包。真实网络、mpv 和交互式桌面属于单独验证项，见[验证记录](docs/VERIFICATION.md)。
 
-## 限制、隐私与恢复
+## 隐私、故障与许可
 
-Jamendo 的独立音乐曲库不等于主流音乐曲库。字符匹配可能产生意外选择或无结果；小写映射并非完整 Unicode case folding。未知许可、缺失署名、非 HTTPS 或非 Jamendo 流地址会被保守拒绝。是否实际可播放由 mpv 状态确认。
+- Windows 在 `%LOCALAPPDATA%\mzk` 中保存配置及运行状态。Linux 配置在 `$XDG_CONFIG_HOME/mzk` 或 `~/.config/mzk`，运行状态在 `$XDG_RUNTIME_DIR/mzk-UID`，未设置时使用系统临时目录。曲库只写入 `library.json` 中的目录列表及 `library.lock`。运行时使用 `player.json`、`launch.lock` 和 Linux 临时 socket。
+- 不保存搜索历史、歌曲索引、流地址或音频副本。在线请求直接发给 Jamendo，mpv 访问音源服务器。同一用户的进程检查工具可能看到启动参数中的文件路径或流地址。
+- 播放前会验证进程身份和 IPC。切歌失败可能中断旧曲，无回滚或无缝切换保证。确认播放表示 mpv 已解码、路径匹配且未暂停或空闲，不能证明扬声器发声。遇到损坏的状态或身份冲突，请按[安全与恢复说明](SECURITY.md)检查，切勿批量终止 mpv。
+- CLI 成功返回 0，运行错误返回 1，参数错误返回 2。`MZK_DIAGNOSTICS=1` 可输出播放阶段耗时、请求次数和复用状态。反馈问题请在 [Issues](https://github.com/styayur/mzk/issues) 附上系统、mpv 版本和脱敏指标。
 
-切歌直接替换当前曲目，失败可能中断旧曲，不保证回滚、无缝切换。受管 IPC 失效时，只有在绑定进程的系统句柄上重新核对创建身份及可执行文件后，才结束旧播放器并重建；身份冲突时拒绝操作。进程已退出或 PID 代际改变时，下次调用清理旧状态。损坏的 JSON 留给用户检查，不自动猜测归属。
-
-仅保存 `player.json`（PID、创建身份、可执行文件路径、随机端点 token）及 `launch.lock`，Windows 位于 `%LOCALAPPDATA%\mzk`，Linux 位于 `$XDG_RUNTIME_DIR/mzk-UID`，未设置时使用系统临时目录；Linux 另有临时 socket。不保存搜索、曲目元数据或音频。mpv 仅做内存缓冲；查询和客户端 ID 直接发送给 Jamendo，mpv 直接访问音源服务器，提供方可看到网络元数据。
-
-IPC 以可信的当前用户会话为边界。运行目录受权限保护；mpv >=0.40 的 Windows 管道限当前用户并拒绝远程访问；Linux 使用 0700 目录及 Unix socket。PID、创建身份、系统端点 PID 与 mpv 自报 PID 必须一致。管理员、恶意同用户进程及不可信 mpv 不在防护范围内。进程创建后、状态落盘前崩溃可能留下未登记播放器，须按 IPC token 精确识别。参见[安全与恢复说明](SECURITY.md)，不要按名称批量终止 mpv。
-
-确认播放意味着 mpv 已解码音频、路径匹配且未暂停或空闲，不能证明扬声器发声。冷启动 P50 ≤2.5 秒、P95 ≤5 秒仅为测量目标，尚无真实播放分位数。
-
-## 后续与贡献
-
-下一步是双平台真实播放、终端关闭、全新安装验证，以及首次启动和切歌性能测量。请在 [Issues](https://github.com/styayur/mzk/issues) 提供 OS、mpv 版本和脱敏指标，提交前运行上述检查并保持单命令和隐私边界。安全问题见 [SECURITY.md](SECURITY.md)。
-
-## 许可证
-
-一方代码与文档为 [MIT](LICENSE)，版权归 styayur。音乐遵循逐曲许可及 Jamendo 条款，依赖和 mpv 保留原许可。仓库不分发音频或 mpv；详见[第三方边界](THIRD_PARTY.md)。
+一方代码和文档使用 [MIT](LICENSE)。音乐、mpv 和其他依赖各自遵循原有许可，详见[第三方说明](THIRD_PARTY.md)。

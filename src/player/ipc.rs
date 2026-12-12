@@ -64,6 +64,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Ipc<S> {
         }
     }
 
+    pub async fn paused(&mut self) -> Result<bool> {
+        self.command(json!(["get_property", "pause"]))
+            .await?
+            .as_bool()
+            .context("mpv returned an invalid pause state")
+    }
+
     pub async fn replace(&mut self, url: &str) -> Result<()> {
         let id = self.send(json!(["loadfile", url, "replace"])).await?;
         let (mut started, mut loaded, mut accepted) = (false, false, false);

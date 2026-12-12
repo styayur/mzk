@@ -2,9 +2,13 @@
 
 Report a suspected vulnerability privately to **yurstya@gmail.com**, identifying mzk, version, OS, reproduction and redacted evidence. Do not publish client IDs or streaming URLs in an issue. There is no response-time or supported-stable-release promise for this alpha.
 
-Trust your mpv installation and current user session. IPC can control all mpv commands; it is not an authorization boundary against the same user or administrators. Only official API-provided, validated HTTPS Jamendo stream URLs are selected. mpv handles redirects and decoding, so its security updates matter independently. Local malicious binaries, compromised providers and physical audio output are not verified by mzk.
+Trust your mpv installation and current user session. Local IPC can control all mpv commands. Administrators and malicious processes in the same session fall outside this trust boundary. Online playback accepts only validated HTTPS Jamendo stream URLs from the official API. mpv handles redirects and decoding, so keep it updated.
 
-Runtime directories contain only launch.lock and player.json, plus Linux sockets. Do not edit state while a launcher is running. Broken IPC is recovered only after creation identity and executable are rechecked on a process-bound handle. A conflicting identity fails closed; inspect it before terminating **only that process** through your OS. Never run `taskkill /IM mpv.exe` or `pkill mpv` as recovery.
+Register only trusted music directories. The scanner uses extensions and paths. It cannot authenticate media contents or detect all network mounts. Avoid untrusted files disguised as music and directories writable by untrusted users. Files can change between the path check and mpv opening them. mzk never uploads the local catalog. A local path or stream URL may be visible in process arguments. When sharing diagnostics redact paths, search results, credentials and stream URLs.
+
+The tray runs in the current Windows session. Use `mzk player stop` or the tray's Stop action for normal shutdown. Both verify the existing player's identity. Exiting the tray alone keeps playback running.
+
+Playback uses launch.lock and player.json, plus Linux sockets. The Windows directory may also contain library.json and library.lock. Linux stores these separately in the user config directory. Library edits temporarily write a replacement file in that directory. Do not edit files while mzk is running. Broken IPC is recovered only after creation identity and executable are rechecked on a process-bound handle. Inspect a conflicting identity before terminating **only that process** through your OS. Never run `taskkill /IM mpv.exe` or `pkill mpv` as recovery.
 
 PowerShell, read-only identification:
 
