@@ -2,16 +2,26 @@
 use mzk::player::{Player, platform};
 use std::{
     path::Path,
-    process::Command,
+    process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
 
-fn launcher(dir: &Path, url: &str) -> std::process::Output {
+fn timed_launcher(dir: &Path, url: &str) -> (Output, Duration) {
     let fake = env!("CARGO_BIN_EXE_mzk-test-player");
-    Command::new(fake)
+    let start = Instant::now();
+    let child = Command::new(fake)
         .args(["--launch", fake, dir.to_str().unwrap(), url])
-        .output()
-        .unwrap()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let spawn = start.elapsed();
+    (child.wait_with_output().unwrap(), spawn)
+}
+
+fn launcher(dir: &Path, url: &str) -> Output {
+    timed_launcher(dir, url).0
 }
 
 #[tokio::test]
@@ -19,20 +29,23 @@ async fn detached_mock_survives_launcher_switches_and_expires() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("run");
     let start = Instant::now();
-    let first = launcher(&dir, "first");
+    let (first, spawn) = timed_launcher(&dir, "first");
     assert!(
         first.status.success(),
         "{}",
         String::from_utf8_lossy(&first.stderr)
     );
-    assert!(
-        start.elapsed() < Duration::from_secs(3),
-        "launcher waited for its player's lifetime"
-    );
+    // Include process creation in the deadline, even on the first run of a new binary.
+    let wall = start.elapsed();
     eprintln!(
-        "mock first elapsed_ms={} {}",
-        start.elapsed().as_millis(),
+        "mock first elapsed_ms={} launcher_spawn_ms={} {}",
+        wall.as_millis(),
+        spawn.as_millis(),
         String::from_utf8_lossy(&first.stdout)
+    );
+    assert!(
+        wall < Duration::from_secs(3),
+        "launcher did not return within the player's lifetime"
     );
     let state: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dir.join("player.json")).unwrap()).unwrap();

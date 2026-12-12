@@ -30,6 +30,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo check --locked --all-targets --all-features
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      # Measure a fresh launcher before other lifecycle tests can start the mock.
+      - name: Detached player cold start
+        run: cargo test --locked --all-features --test player_lifecycle detached_mock_survives_launcher_switches_and_expires -- --exact --nocapture
       - run: cargo test --locked --all-targets --all-features
       - run: cargo build --release --locked --bin mzk --target ${{ matrix.target }}
       - run: python scripts/package.py ${{ matrix.target }} ${{ matrix.platform }}
