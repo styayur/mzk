@@ -1,4 +1,12 @@
 //! Synthetic IPC peer for offline lifecycle tests. Never packaged in a release.
+// The Windows GNU linker otherwise pulls unrelated provider and CLI objects
+// into this synthetic player. Compile the same player module on its own there.
+#[cfg(all(windows, target_env = "gnu", not(test)))]
+#[path = "../../src/player/mod.rs"]
+pub mod player;
+#[cfg(not(all(windows, target_env = "gnu", not(test))))]
+use mzk::player;
+
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -17,7 +25,7 @@ async fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--launch") {
-        let p = mzk::player::Player::isolated(PathBuf::from(&args[2]), PathBuf::from(&args[3]));
+        let p = player::Player::isolated(PathBuf::from(&args[2]), PathBuf::from(&args[3]));
         match p.play(&args[4]).await {
             Ok(result) => println!(
                 "reused={} launch_ms={} confirm_ms={}",
