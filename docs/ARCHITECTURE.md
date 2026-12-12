@@ -1,10 +1,22 @@
 # Architecture
 
-## Execution path
+## Entry points and catalog
+
+The CLI and Windows tray use `src/catalog.rs` and the same player IPC. A `Song` distinguishes a selected local file from a licensed Jamendo stream. Local folders, local search strings and local results stay on the local path. Online access requires an explicit Jamendo command or view.
+
+The Windows subsystem executable `mzk-tray.exe` opens the library directly. `mzk tray` starts the current executable in the background with `tray --foreground`. The launcher keeps the client ID for that process and closes the process handle. A session-local mutex prevents duplicate icons. The Win32 thread handles the window, notification icon and menus. A worker thread serializes scans, HTTP, launches and player commands. Numeric window messages wake the UI to read typed replies from a channel. Closing the window hides it. The tray can exit without stopping playback.
+
+The visible window samples the verified player's pause state and path every two seconds when idle. It identifies tracks from the current page or the tray's active song in memory. A song launched elsewhere may show only player status. The app never renders a raw IPC stream URL. Previous and Next wrap within the current page. Local shuffle chooses one song from all registered directories. No automatic advance runs after EOF.
+
+`src/folders.rs` saves up to 64 absolute Unicode folder paths in a JSON array (64 KiB maximum). Edits use a separate lock and a same-directory temporary file followed by rename. Malformed preferences are retained. On Windows these files live beside player state. Linux uses `$XDG_CONFIG_HOME/mzk` or `~/.config/mzk`. A disconnected folder can be unregistered. Removal never changes its contents.
+
+`src/library.rs` rescans on demand. It checks ancestors, skips symbolic links and Windows reparse points, deduplicates overlapping roots, stops descending after 32 subdirectory levels and rejects scans beyond 100,000 entries. It infers track fields from filenames and directories without opening audio. Local matching uses normalized literal substrings and stable path order within each rank, with exact matches first. CLI numbers refer to the current scan and query. The tray keeps one page of up to 40 entries and rechecks the selected file before playing it. Playlist extensions and explicit Windows network/device paths are excluded. The scanner assumes trusted directories and does not prevent a local attacker from replacing files during playback.
+
+## Automatic Jamendo selection
 
 `clap → Jamendo search → in-memory score/filter → weighted random draw → player lock → verified IPC or detached mpv → playback confirmation → attribution → CLI exit`.
 
-`src/cli.rs` defines the only business command. Input is bounded at 256 extended grapheme clusters and 4096 bytes. Original text is passed to the first search without semantic interpretation. `src/matching.rs` creates NFKC/lowercase/NFKC copies for scoring, with at most 256 graphemes per field. It computes normalized edit similarity, set overlap, LCS and longest contiguous match in bounded quadratic time. Metadata fields combine by the maximum of title, 0.85 × artist and 0.70 × album. Tags and lyrics are not requested.
+`mzk p` accepts up to 256 extended grapheme clusters and 4096 bytes. Original text is passed to the first search without semantic interpretation. `src/matching.rs` creates NFKC/lowercase/NFKC copies for scoring, with at most 256 graphemes per field. It computes normalized edit similarity, set overlap, LCS and longest contiguous match in bounded quadratic time. Metadata fields combine by the maximum of title, 0.85 × artist and 0.70 × album. Tags and lyrics are not requested.
 
 Candidates need valid provider metadata, recognized CC license, attribution URL, positive duration and a trusted HTTPS stream URL. Scores below 0.48 are excluded; scores more than 0.22 below the best are excluded. Remaining candidates use softmax temperature 0.14. Duplicate IDs are collapsed. Production uses rand's OS-seeded thread RNG; tests seed StdRng. No ranking data survives the process.
 
@@ -12,9 +24,13 @@ If selection is empty, one random contiguous fragment of 2–12 original graphem
 
 ## Provider and network
 
+Explicit browsing uses one request per action. Search respects provider relevance. The weekly view groups by artist. Genre or instrument browsing uses tags with a weekly boost. ID lookup requires the matching numeric ID. Each view preserves response order, collapses duplicate IDs and enforces eligibility before exposing candidates. No automatic scoring or fallback applies to explicit browsing. See [provider details](PROVIDER.md).
+
 `src/provider.rs` uses one reusable reqwest client: TLS, 2 s connect and 6 s entire request/body deadline, redirects disabled, retries disabled, 1 MiB streamed JSON cap and 40 results maximum. All transport/JSON failures have fixed local messages; response bodies, server messages and reqwest URLs never enter error logs. A normal match costs one API request and zero resolve requests; an empty match costs at most two. Audio streaming requests and redirects performed by mpv are separate, not hidden inside these API counts. No audio preflight or proxying is performed.
 
 ## State, ownership and serialization
+
+`mzk player` and tray controls share the existing launch lock and the same peer, birth and mpv PID checks. They issue only the requested operation, never start a player and never forcibly retire a stale endpoint. Pause and resume require a matching readback. Stop sends quit and waits for the recorded generation to exit. A missing or expired player reports stopped for status and stop. Other controls report an error. The verified control transaction has a three-second deadline.
 
 `src/player/mod.rs` acquires an OS file lock across lookup/start/replace/confirmation; contention returns an error without waiting indefinitely. Network search happens before this lock. State contains only PID, process creation identity, executable path and a 128-bit random endpoint token. Invalid JSON fails closed. Startup failures terminate only the newly created child through its retained handle; reuse never terminates a PID by name or sends commands before verification. Stale IPC recovery rechecks the recorded generation and executable on a process-bound handle before retiring it. Endpoint names derive from validated tokens, not arbitrary saved paths.
 
@@ -26,7 +42,7 @@ A dead or reused PID allows stale state cleanup. If IPC is unavailable, recovery
 
 `src/player/platform.rs` starts Linux mpv in a new session (`setsid`) with null standard streams. Windows uses `CreateProcessW` with DETACHED_PROCESS / CREATE_NEW_PROCESS_GROUP, null standard handles and **bInheritHandles=false**; it removes the provider client ID from the child's environment. No shell is used. The current terminal can exit independently. A platform API process handle is closed without terminating playback.
 
-mpv starts with the selected stream URL, idle=no, keep-open=no, no loops, no video/window/terminal/OSC/OSD, no user config/scripts/ytdl, no unsafe playlist/reference loading and no disk cache. IPC sets pause=false and confirms the exact selected path, decoded audio parameters, core-idle=false and pause=false. Startup URL arguments can be visible to same-user process inspectors; no API client ID is passed deliberately by mzk as a process argument.
+mpv starts with the selected absolute file path or validated stream URL, idle=no, keep-open=no, no loops, no video/window/terminal/OSC/OSD, no user config/scripts/ytdl, no automatic sidecar loading, no watch-later resume, no unsafe playlist/reference loading and no disk cache. IPC sets pause=false and confirms the exact selected path, decoded audio parameters, core-idle=false and pause=false. Startup paths and URLs can be visible to same-user process inspectors. mzk omits the client ID from mpv's environment, including the version probe.
 
 `src/player/ipc.rs` frames JSON by newline, caps incoming frames at 64 KiB, correlates request IDs and ignores unrelated command replies. Replacement must receive its successful command reply, a new start-file then file-loaded event, followed by equivalent readiness queries. An end-file after start-file or command rejection fails. A 12 s launch/replacement confirmation deadline includes IPC operations, with up to 1 s for the initial reuse identity handshake and up to 2 s to retire a stale process. `playing` is printed only after confirmation. A late device or network failure can still occur after success.
 

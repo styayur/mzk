@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.2
+
+- Browse local music folders offline, search Unicode titles, artists and albums, and play by result number or shuffle a single match.
+- Browse Jamendo search results, weekly favorites and tags by page. Play an exact track ID while retaining the original `mzk p` selection policy.
+- Launch the Windows tray with `mzk-tray.exe` or `mzk tray`. The tray and CLI control the same verified mpv process. Add `mzk player status|pause|resume|toggle|stop` on both platforms.
+- Windows archives now include the separate desktop executable. Existing player state remains compatible.
+- Update the locked versions of serde_json to 1.0.157, url to 2.5.9 and form_urlencoded to 1.2.3. Replace yanked serde and pin-project-lite releases with compatible patches.
+
 ## 0.1.0-alpha.1
 
 - Initial one-command Jamendo launcher, bounded literal character matching and randomized selection.

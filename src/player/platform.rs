@@ -236,8 +236,21 @@ pub fn spawn(executable: &Path, args: &[String]) -> Result<Child> {
     }
     #[cfg(windows)]
     {
-        win::spawn(executable, args)
+        win::spawn(executable, args, false)
     }
+}
+
+/// Re-enter the CLI with no console and no inherited terminal handles. Only the
+/// tray (the same executable) needs the user's Jamendo credentials.
+#[cfg(windows)]
+pub fn launch_tray() -> Result<()> {
+    win::spawn(
+        &std::env::current_exe()?,
+        &["tray".into(), "--foreground".into()],
+        true,
+    )
+    .context("could not start the mzk tray")?;
+    Ok(())
 }
 
 // Recover an inaccessible managed IPC endpoint only after rechecking identity on
@@ -308,7 +321,7 @@ mod win {
         s.encode_wide().chain([0]).collect()
     }
 
-    pub fn spawn(executable: &Path, args: &[String]) -> Result<Child> {
+    pub fn spawn(executable: &Path, args: &[String], keep_client_id: bool) -> Result<Child> {
         // Quote argv for CommandLineToArgvW/CRT rules. No shell is involved.
         fn quote(arg: &std::ffi::OsStr) -> Vec<u16> {
             let mut out = vec![b'"' as u16];
@@ -341,7 +354,9 @@ mod win {
         line.push(0);
         let app = wide(executable.as_os_str());
         let mut environment: Vec<_> = std::env::vars_os()
-            .filter(|(k, _)| !k.eq_ignore_ascii_case(std::ffi::OsStr::new("JAMENDO_CLIENT_ID")))
+            .filter(|(k, _)| {
+                keep_client_id || !k.eq_ignore_ascii_case(std::ffi::OsStr::new("JAMENDO_CLIENT_ID"))
+            })
             .collect();
         environment.sort_by_key(|(k, _)| k.to_string_lossy().to_uppercase());
         let mut block = Vec::new();
@@ -370,7 +385,7 @@ mod win {
                 &mut process,
             );
             if ok == 0 {
-                bail!("could not launch detached mpv (Windows process creation failed)");
+                bail!("Windows detached process creation failed");
             }
             CloseHandle(process.hThread);
             Ok(Child {

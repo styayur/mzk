@@ -8,25 +8,36 @@ Reviewed **2026-10-27 (Asia/Singapore)** against official sources:
 - [Response codes](https://developer.jamendo.com/v3.0/response-codes)
 - [API Terms of Use](https://devportal.jamendo.com/api_terms_of_use), page states last modified September 17, 2013.
 
-The terms allow free non-commercial API use subject to each track's Creative Commons license. Commercial use needs a separate arrangement. Applications must credit the artist and Jamendo and link each track to its Jamendo page. Caching is limited to operational necessity; offline access is prohibited. These conditions are compatible with this personal-listening, streaming-only CLI design; they do not grant a general commercial music license. Terms may change.
+The terms allow free non-commercial API use subject to each track's Creative Commons license. Commercial use needs a separate arrangement. Applications must credit the artist and Jamendo and link each track to its Jamendo page. Caching is limited to operational necessity. Offline access to Jamendo music is prohibited. Both the CLI and the tray stream Jamendo tracks for personal listening. Users supply their own local audio separately. Terms may change.
 
 ## Credentials and requests
 
 Register an application and supply your own `JAMENDO_CLIENT_ID`. No login/OAuth or client secret is used for public read requests. Do not commit, share or include credentials in diagnostics. The application registration description should point to this published repository. Each user must observe the provider's registration conditions; a bundled shared production ID is deliberately absent.
 
-`GET https://api.jamendo.com/v3.0/tracks/` uses `client_id`, `format=json`, `search=<original text>`, `type=single albumtrack`, `limit=40`, `order=relevance`, `audioformat=mp31`. The documented `audio` field is the streaming URL; `audiodownload` and `/tracks/file?action=download` are never used. The response supplies name, artist, album, duration, `shareurl` and `license_ccurl`, so no resolution request is needed. HTTP errors and API code 6 (rate limit) fail immediately without retries.
+`GET https://api.jamendo.com/v3.0/tracks/` uses `client_id`, `format=json`, `type=single albumtrack`, `limit=40` and `audioformat=mp31`. The documented `audio` field is the streaming URL. The application never requests `audiodownload` or `/tracks/file?action=download`. The response supplies name, artist, album, duration, `shareurl` and `license_ccurl`, so no resolution request is needed. HTTP errors and API code 6 (rate limit) fail immediately without retries.
 
-The official authentication page asks applications expecting more than 500,000 hits to contact Jamendo; it gives no explicit time period or fixed requests-per-second entitlement. Account/provider restrictions still apply. Two calls per invocation is an application bound, not a rate-limit guarantee; repeated user invocations can still be limited. mzk does not circumvent restrictions.
+`mzk p` searches the original text in relevance order and makes at most one fragment search if matching fails. Explicit browsing uses one request per page and retains provider order. It never applies automatic scoring or fragment fallback. The [tracks API](https://developer.jamendo.com/v3.0/tracks) documents the parameters used for each view.
+
+| CLI example | Additional parameters |
+| --- | --- |
+| `mzk search "Clair de lune"` | `search=<original text>`, `order=relevance` |
+| `mzk discover` | `order=popularity_week`, `groupby=artist_id` |
+| `mzk discover jazz` | `tags=jazz`, `boost=popularity_week`, `groupby=artist_id` |
+| `mzk track <ID>` | `id=<ID>`, first page only |
+
+Pages 1–1000 start at offset `(page - 1) * 40`. A page may contain fewer than 40 tracks after eligibility checks and removal of duplicate IDs. A malformed row is skipped if other tracks parse. A nonempty page with no parsable rows is a schema error. Exact lookups accept 1–20 ASCII digits and discard responses for another ID.
+
+The official authentication page asks applications expecting more than 500,000 hits to contact Jamendo. It gives no explicit time period or fixed requests-per-second entitlement. Each user action has its own request bound. Repeated actions can still be rate-limited.
 
 ## License and attribution handling
 
-Candidates must have a recognized Creative Commons URL (BY, BY-SA, BY-ND, BY-NC, BY-NC-SA or BY-NC-ND; versions 1.0/2.0/2.5/3.0/4.0), a Jamendo track backlink and an HTTPS Jamendo streaming URL. Other licenses, localized license paths or CDN hostnames are rejected conservatively. This is metadata validation, not independent copyright clearance. Music remains owned/licensed by its rightsholders. A duration and URL do not prove playability; mpv must confirm loading.
+Candidates must have a recognized Creative Commons URL (BY, BY-SA, BY-ND, BY-NC, BY-NC-SA or BY-NC-ND, versions 1.0/2.0/2.5/3.0/4.0), a Jamendo track backlink matching the track ID and an HTTPS Jamendo streaming URL. Other licenses, localized license paths or CDN hostnames are rejected conservatively. Music remains owned and licensed by its rightsholders. mpv must confirm loading before mzk reports playback.
 
-Every successful play prints the supplied artist and title, a Jamendo credit with track link, and the per-track license link marked as an unmodified stream. mzk neither edits music nor offers a download, performance, synchronization or redistribution license. No logos are copied and Jamendo is not presented as this application's author. MIT applies only to first-party software and documentation.
+Every successful Jamendo play displays the supplied artist and title, a Jamendo credit with track link, and the per-track license link marked as an unmodified stream. mzk neither edits music nor offers a download, performance, synchronization or redistribution license. No logos are copied and Jamendo is not presented as this application's author. MIT applies only to first-party software and documentation.
 
 ## Privacy and practical limits
 
-Queries and client ID are sent directly to the provider over TLS. Stream access exposes the listener's network address to Jamendo/CDN; mpv handles its network requests and transient memory buffers. No mzk server, telemetry, result cache, audio file or search history exists. Runtime JSON has no musical metadata. Provider-side collection and availability are outside mzk's control.
+Jamendo queries, tags, track IDs and client ID are sent directly to the provider over TLS. Stream access exposes the listener's network address to Jamendo/CDN. mpv handles its network requests and transient memory buffers. mzk has no server, telemetry or persistent Jamendo result cache, audio files or search history. Local library operations do not query Jamendo. Provider-side collection and availability are outside mzk's control.
 
 The catalog may lack a named composition or popular artist. Text is not interpreted semantically. The provider's own free-text search can use tags or similar artists internally; mzk only scores returned text fields. Unknown hosts are not scraped, extracted or resolved through unofficial services. No DRM or website parsing path exists.
 

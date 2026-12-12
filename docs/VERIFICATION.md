@@ -1,5 +1,37 @@
 # Verification record
 
+## 0.1.0-alpha.2 desktop and catalog work, 2026-12-12 (Asia/Shanghai)
+
+Local host was Windows x86-64 with Rust 1.100.1. The default MSVC check failed because `link.exe` was absent. Subsequent checks used the installed `stable-x86_64-pc-windows-gnu` toolchain. These observations cover the local working tree before the version bump and dependency patches. See the [Alpha 2 release](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.2) for Windows MSVC and Linux GNU CI evidence tied to the published commit.
+
+The final local run passed formatting, check, both Clippy invocations, the default workspace suite (21 passed, 2 ignored), the all-feature suite (27 passed, 4 ignored) and the optimized build. The separate interactive tray test below also passed with a synthetic player. The other three opt-in tests were left unrun.
+
+```sh
+cargo fmt --all -- --check
+cargo check --locked --all-targets --all-features
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --workspace
+cargo test --locked --all-targets --all-features
+cargo build --release --locked --bin mzk --bin mzk-tray --target x86_64-pc-windows-gnu
+```
+
+The local catalog tests use synthetic filenames. They cover nested and overlapping folders, Unicode ranking, page numbering, removed files, config corruption and folder removal without deleting music. Jamendo tests use a loopback HTTP server and synthetic data. They check provider ordering, pagination, genre and weekly requests, malformed rows, ID mismatches, attribution, eligibility and redaction. Control tests exercise a synthetic mpv peer with a real Windows process and named pipe.
+
+An early detached-launcher test exceeded its three-second limit (23,836 ms wall time, 9 ms spawn and 49 ms mock confirmation) during overlapping builds. The threshold remains unchanged. A desktop test also exposed a failed CLI pause after tray playback. The worker now awaits jobs inside a running Tokio reactor so Windows can process pending pipe events between actions.
+
+The Windows GUI executable and the detached `mzk tray` command opened a native window displaying synthetic Unicode filenames. A redirected launcher returned while the tray remained open. An isolated Win32 smoke test with 42 empty fixture files verified local pagination and search, opening the menu via tray callback messages, opening and cancelling the folder picker, clearing the input on switching to Jamendo and exiting the tray.
+
+The interactive test runs against an isolated profile, opens the tray, hides and reopens the same window, plays a local fixture, pauses through the CLI, switches tracks through the tray with unchanged player identity, stops and exits. Run it with Windows Explorer active and no existing mzk tray.
+
+```sh
+cargo test --locked --features test-support --test tray -- --ignored --nocapture
+```
+
+No trusted mpv executable was configured or on PATH, and no registered Jamendo ID was configured. Actual decoding, speaker output, real streaming, a fresh installation, selecting a real folder through the picker and physical mouse interaction still require acceptance testing. No player executable or music was downloaded.
+
+## Historical release record
+
 Date: 2026-10-27, Asia/Singapore. Version: 0.1.0-alpha.1. Alpha records implemented behavior and explicit gaps; neither a version nor CI success establishes production stability.
 
 ## Environment and executed checks

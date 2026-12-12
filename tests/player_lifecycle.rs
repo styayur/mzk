@@ -1,5 +1,5 @@
 #![cfg(feature = "test-support")]
-use mzk::player::{Player, platform};
+use mzk::player::{Control, Player, Status, platform};
 use std::{
     path::Path,
     process::{Command, Output, Stdio},
@@ -22,6 +22,83 @@ fn timed_launcher(dir: &Path, url: &str) -> (Output, Duration) {
 
 fn launcher(dir: &Path, url: &str) -> Output {
     timed_launcher(dir, url).0
+}
+
+#[tokio::test]
+async fn controls_share_one_player_and_confirm_state_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("run");
+    let player = Player::isolated("nonexistent".into(), dir.clone());
+    let session = player.session();
+    assert_eq!(
+        session.control(Control::Status).await.unwrap(),
+        Status::Stopped
+    );
+    assert_eq!(session.snapshot().await.unwrap(), (Status::Stopped, None));
+    assert!(session.control(Control::Pause).await.is_err());
+    assert!(!dir.join("player.json").exists());
+
+    let path = r"\\?\C:\我的音乐\Café & 月光 (live).flac";
+    let first = launcher(&dir, path);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let journal = std::fs::read(dir.join("player.json")).unwrap();
+    // A real endpoint for a different PID must never receive a quit command.
+    let mut conflict = serde_json::from_slice::<serde_json::Value>(&journal).unwrap();
+    let pid = conflict["pid"].as_u64().unwrap() as u32;
+    conflict["pid"] = std::process::id().into();
+    conflict["birth"] = platform::birth(std::process::id()).unwrap().into();
+    std::fs::write(dir.join("player.json"), conflict.to_string()).unwrap();
+    assert!(session.control(Control::Stop).await.is_err());
+    assert!(platform::birth(pid).is_ok());
+    std::fs::write(dir.join("player.json"), &journal).unwrap();
+    assert_eq!(
+        session.snapshot().await.unwrap(),
+        (Status::Playing, Some(path.into()))
+    );
+    for (action, expected) in [
+        (Control::Status, Status::Playing),
+        (Control::Pause, Status::Paused),
+        (Control::Pause, Status::Paused),
+        (Control::Status, Status::Paused),
+        (Control::Resume, Status::Playing),
+        (Control::Toggle, Status::Paused),
+        (Control::Toggle, Status::Playing),
+        (Control::Pause, Status::Paused),
+    ] {
+        assert_eq!(session.control(action).await.unwrap(), expected);
+    }
+    assert_eq!(
+        session.snapshot().await.unwrap(),
+        (Status::Paused, Some(path.into()))
+    );
+
+    // A replacement unpauses. Even a successful set_property reply alone is insufficient.
+    assert!(player.play("second").await.unwrap().reused);
+    assert_eq!(
+        session.control(Control::Status).await.unwrap(),
+        Status::Playing
+    );
+    assert_eq!(
+        session.snapshot().await.unwrap(),
+        (Status::Playing, Some("second".into()))
+    );
+    assert!(player.play("ignore-pause").await.unwrap().reused);
+    assert!(session.control(Control::Pause).await.is_err());
+    assert_eq!(std::fs::read(dir.join("player.json")).unwrap(), journal);
+    assert_eq!(
+        session.control(Control::Stop).await.unwrap(),
+        Status::Stopped
+    );
+    assert!(platform::birth(pid).is_err());
+    assert!(!dir.join("player.json").exists());
+    assert_eq!(
+        session.control(Control::Stop).await.unwrap(),
+        Status::Stopped
+    );
 }
 
 #[tokio::test]
@@ -98,10 +175,19 @@ async fn stale_state_never_controls_an_unrelated_process() {
     let state = serde_json::json!({"pid":pid, "birth":platform::birth(pid).unwrap(), "token":"0123456789abcdef0123456789abcdef", "executable":env!("CARGO_BIN_EXE_mzk-test-player")});
     std::fs::write(dir.join("player.json"), state.to_string()).unwrap();
     let p = Player::isolated("nonexistent".into(), dir.clone());
+    assert!(p.session().control(Control::Stop).await.is_err());
+    assert!(p.session().snapshot().await.is_err());
+    assert!(dir.join("player.json").exists());
     assert!(p.play("first").await.is_err());
     assert!(platform::birth(pid).is_ok());
     // A stale PID generation may be discarded, without terminating that PID.
     let state = serde_json::json!({"pid":pid, "birth":"obsolete", "token":"0123456789abcdef0123456789abcdef", "executable":env!("CARGO_BIN_EXE_mzk-test-player")});
+    std::fs::write(dir.join("player.json"), state.to_string()).unwrap();
+    assert_eq!(
+        p.session().control(Control::Stop).await.unwrap(),
+        Status::Stopped
+    );
+    assert!(!dir.join("player.json").exists());
     std::fs::write(dir.join("player.json"), state.to_string()).unwrap();
     assert!(p.play("first").await.is_err());
     assert!(!dir.join("player.json").exists());
@@ -136,6 +222,9 @@ async fn live_stale_endpoint_retires_only_verified_owned_generation() {
         let state = serde_json::json!({"pid":pid, "birth":platform::birth(pid).unwrap(), "token":"0123456789abcdef0123456789abcdef", "executable":std::fs::canonicalize(exe).unwrap()});
         std::fs::write(dir.join("player.json"), state.to_string()).unwrap();
         let player = Player::isolated(exe.into(), dir.clone());
+        // Unlike replacement, a control request never retires a live stale endpoint.
+        assert!(player.session().control(Control::Stop).await.is_err());
+        assert!(orphan.try_wait().unwrap().is_none());
         let result = player.play("replacement").await.unwrap();
         assert!(!result.reused);
         assert!(orphan.try_wait().unwrap().is_some());
@@ -160,6 +249,7 @@ async fn concurrent_and_corrupt_state_fail_without_a_second_player() {
         .unwrap();
     guard.lock().unwrap();
     let player = Player::isolated("nonexistent".into(), dir.clone());
+    assert!(player.session().control(Control::Toggle).await.is_err());
     assert!(
         player
             .play("test")
@@ -170,6 +260,7 @@ async fn concurrent_and_corrupt_state_fail_without_a_second_player() {
     );
     drop(guard);
     std::fs::write(dir.join("player.json"), "corrupt").unwrap();
+    assert!(player.session().control(Control::Stop).await.is_err());
     assert!(player.play("test").await.is_err());
     assert_eq!(
         std::fs::read_to_string(dir.join("player.json")).unwrap(),
