@@ -1,9 +1,23 @@
+use crate::{plain, unsafe_display};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 const API: &str = "https://api.jamendo.com/v3.0/tracks/";
 const MAX_RESPONSE: usize = 1024 * 1024;
+pub const PAGE_SIZE: usize = 40;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Browse<'a> {
+    Search(&'a str),
+    Popular,
+    Tag(&'a str),
+    Id(&'a str),
+}
+
+pub fn valid_id(id: &str) -> bool {
+    (1..=20).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit())
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Track {
@@ -19,10 +33,7 @@ pub struct Track {
 }
 
 fn url_at(value: &str, domain: &str, https_only: bool) -> Option<reqwest::Url> {
-    if value
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-    {
+    if value.chars().any(unsafe_display) {
         return None;
     }
     let u = reqwest::Url::parse(value).ok()?;
@@ -46,40 +57,43 @@ impl Track {
                     && ["by", "by-sa", "by-nd", "by-nc", "by-nc-sa", "by-nc-nd"].contains(&parts[1])
                     && ["1.0", "2.0", "2.5", "3.0", "4.0"].contains(&parts[2])
             });
-        !self.id.is_empty()
-            && self.id.bytes().all(|c| c.is_ascii_digit())
-            && !self.name.trim().is_empty()
-            && !self.artist_name.trim().is_empty()
+        valid_id(&self.id)
             && self.duration.is_finite()
             && self.duration > 0.0
             && [&self.name, &self.artist_name, &self.album_name]
                 .iter()
                 .all(|s| s.len() <= 4096)
+            && [&self.name, &self.artist_name]
+                .iter()
+                .all(|s| s.chars().any(|c| !unsafe_display(c) && !c.is_whitespace()))
             && self.audio.len() <= 8192
             && self.shareurl.len() <= 2048
             && self.license_ccurl.len() <= 256
             && url_at(&self.audio, "jamendo.com", true).is_some()
-            && url_at(&self.shareurl, "jamendo.com", true)
-                .is_some_and(|u| u.path().starts_with("/track/"))
+            && url_at(&self.shareurl, "jamendo.com", true).is_some_and(|u| {
+                u.path()
+                    .strip_prefix("/track/")
+                    .and_then(|p| p.split('/').next())
+                    == Some(self.id.as_str())
+            })
             && license_ok
     }
 
-    pub fn attribution(&self) -> String {
-        fn plain(s: &str) -> String {
-            s.chars()
-                .filter(|c| {
-                    !c.is_control()
-                        && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                })
-                .collect()
-        }
+    pub fn label(&self) -> String {
+        format!("{} — {}", plain(&self.artist_name), plain(&self.name))
+    }
+
+    pub fn credit(&self) -> String {
         format!(
-            "playing {} — {}\nJamendo · {}\nLicense: {} (unmodified stream)",
-            plain(&self.artist_name),
-            plain(&self.name),
+            "{}\nJamendo · {}\nLicense: {} (unmodified stream)",
+            self.label(),
             self.shareurl,
             self.license_ccurl
         )
+    }
+
+    pub fn attribution(&self) -> String {
+        format!("playing {}", self.credit())
     }
 
     #[cfg(test)]
@@ -100,8 +114,17 @@ impl Track {
 #[derive(Deserialize)]
 struct Response {
     headers: Headers,
-    results: Vec<Track>,
+    results: Vec<Row>,
 }
+
+// Decode each row against the typed schema, including duplicate-field checks.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Row {
+    Valid(Box<Track>),
+    Malformed(serde::de::IgnoredAny),
+}
+
 #[derive(Deserialize)]
 struct Headers {
     status: String,
@@ -141,18 +164,59 @@ impl Jamendo {
     }
 
     pub async fn search(&self, query: &str) -> Result<Vec<Track>> {
-        let response = self
-            .client
-            .get(&self.endpoint)
-            .query(&[
-                ("client_id", self.client_id.as_str()),
-                ("format", "json"),
-                ("limit", "40"),
-                ("search", query),
-                ("type", "single albumtrack"),
-                ("audioformat", "mp31"),
-                ("order", "relevance"),
-            ])
+        self.request(Browse::Search(query), 1).await
+    }
+
+    /// One page in provider order, before any automatic matching or fragment fallback.
+    pub async fn browse(&self, mode: Browse<'_>, page: u16) -> Result<Vec<Track>> {
+        if !(1..=1000).contains(&page) {
+            bail!("Jamendo page must be between 1 and 1000");
+        }
+        match mode {
+            Browse::Search(text) | Browse::Tag(text) => {
+                crate::cli::validate_text(text).map_err(anyhow::Error::msg)?;
+            }
+            Browse::Id(id) => {
+                if page != 1 || !valid_id(id) {
+                    bail!("Jamendo track ID must be 1–20 digits and uses page 1 only");
+                }
+            }
+            Browse::Popular => {}
+        }
+        let mut seen = HashSet::new();
+        let mut tracks = self.request(mode, page).await?;
+        tracks.retain(|track| {
+            !matches!(mode, Browse::Id(id) if id != track.id)
+                && track.eligible()
+                && seen.insert(track.id.clone())
+        });
+        Ok(tracks)
+    }
+
+    async fn request(&self, mode: Browse<'_>, page: u16) -> Result<Vec<Track>> {
+        let mut request = self.client.get(&self.endpoint).query(&[
+            ("client_id", self.client_id.as_str()),
+            ("format", "json"),
+            ("limit", &PAGE_SIZE.to_string()),
+            ("type", "single albumtrack"),
+            ("audioformat", "mp31"),
+        ]);
+        if page > 1 {
+            request = request.query(&[("offset", usize::from(page - 1) * PAGE_SIZE)]);
+        }
+        let request = match mode {
+            Browse::Search(text) => request.query(&[("search", text), ("order", "relevance")]),
+            Browse::Popular => {
+                request.query(&[("order", "popularity_week"), ("groupby", "artist_id")])
+            }
+            Browse::Tag(tag) => request.query(&[
+                ("tags", tag),
+                ("boost", "popularity_week"),
+                ("groupby", "artist_id"),
+            ]),
+            Browse::Id(id) => request.query(&[("id", id)]),
+        };
+        let response = request
             .send()
             .await
             .map_err(|_| anyhow::anyhow!("Jamendo request failed or timed out (no retry)"))?;
@@ -184,7 +248,22 @@ impl Jamendo {
         {
             bail!("Jamendo API error code {} (no retry)", parsed.headers.code);
         }
-        Ok(parsed.results.into_iter().take(40).collect())
+        // A malformed row cannot hide a valid sibling. A broken schema across
+        // the whole page is an error, so it never triggers a fragment retry.
+        let empty = parsed.results.is_empty();
+        let tracks: Vec<Track> = parsed
+            .results
+            .into_iter()
+            .take(PAGE_SIZE)
+            .filter_map(|item| match item {
+                Row::Valid(track) => Some(*track),
+                Row::Malformed(_) => None,
+            })
+            .collect();
+        if !empty && tracks.is_empty() {
+            bail!("Jamendo returned invalid JSON/schema");
+        }
+        Ok(tracks)
     }
 
     pub async fn select(&self, original: &str, rng: &mut impl rand::Rng) -> Result<(Track, usize)> {
@@ -288,19 +367,23 @@ mod tests {
         }
     }
 
-    fn response(name: Option<&str>) -> String {
-        let results = name
-            .map(|name| {
-                serde_json::json!([{
-                    "id":"1", "name":name, "artist_name":"Test Artist", "album_name":"",
-                    "audio":"https://prod-1.storage.jamendo.com/test.mp3",
-                    "shareurl":"https://www.jamendo.com/track/1",
-                    "license_ccurl":"https://creativecommons.org/licenses/by/4.0/", "duration":30
-                }])
-            })
-            .unwrap_or_else(|| serde_json::json!([]));
+    fn row(id: &str, name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id":id, "name":name, "artist_name":"Test Artist", "album_name":"",
+            "audio":"https://prod-1.storage.jamendo.com/test.mp3",
+            "shareurl":format!("https://www.jamendo.com/track/{id}"),
+            "license_ccurl":"https://creativecommons.org/licenses/by/4.0/", "duration":30
+        })
+    }
+
+    fn page(results: Vec<serde_json::Value>) -> String {
         serde_json::json!({"headers":{"status":"success","code":0},"results":results}).to_string()
     }
+
+    fn response(name: Option<&str>) -> String {
+        page(name.into_iter().map(|name| row("1", name)).collect())
+    }
+
     fn client(m: &Mock, timeout: Duration) -> Jamendo {
         Jamendo::with_endpoint("secret-marker".into(), m.url.clone(), timeout).unwrap()
     }
@@ -325,6 +408,95 @@ mod tests {
             "Clair de lune"
         );
     }
+    #[tokio::test]
+    async fn browse_pages_use_distinct_queries_and_no_fragment_search() {
+        let m = mock(vec![(200, response(None)); 4], Duration::ZERO).await;
+        let api = client(&m, Duration::from_secs(2));
+        for (mode, page) in [
+            (Browse::Search("雨夜 & jazz"), 2),
+            (Browse::Popular, 1000),
+            (Browse::Tag("piano"), 3),
+            (Browse::Id("456"), 1),
+        ] {
+            assert!(api.browse(mode, page).await.unwrap().is_empty());
+        }
+        let requests = m.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        let parameters = |index: usize| {
+            let path = requests[index].split_whitespace().nth(1).unwrap();
+            reqwest::Url::parse(&format!("http://mock{path}"))
+                .unwrap()
+                .query_pairs()
+                .into_owned()
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let search = parameters(0);
+        assert_eq!(search["search"], "雨夜 & jazz");
+        assert_eq!(search["order"], "relevance");
+        assert_eq!(search["limit"], "40");
+        assert_eq!(search["offset"], "40");
+        let popular = parameters(1);
+        assert_eq!(popular["order"], "popularity_week");
+        assert_eq!(popular["groupby"], "artist_id");
+        assert_eq!(popular["offset"], "39960");
+        assert!(!popular.contains_key("search"));
+        let tag = parameters(2);
+        assert_eq!(tag["tags"], "piano");
+        assert_eq!(tag["boost"], "popularity_week");
+        assert_eq!(tag["groupby"], "artist_id");
+        assert_eq!(tag["offset"], "80");
+        assert_eq!(parameters(3)["id"], "456");
+    }
+
+    #[tokio::test]
+    async fn browse_returns_only_eligible_rows_in_order_and_exact_ids() {
+        let mut unlicensed = row("1", "invalid");
+        unlicensed["license_ccurl"] = "".into();
+        let mut rows = vec![
+            serde_json::json!({"name":"incomplete"}),
+            unlicensed,
+            row("9", "First\n\u{202e}"),
+            row("1", "Second"),
+            row("9", "Duplicate"),
+        ];
+        rows.resize(40, serde_json::Value::Null);
+        rows.push(row("3", "Outside requested page"));
+        let m = mock(vec![(200, page(rows)); 3], Duration::ZERO).await;
+        let api = client(&m, Duration::from_secs(2));
+        let hits = api.browse(Browse::Search("unrelated"), 1).await.unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].label(), "Test Artist — First");
+        assert_eq!(hits[1].id, "1");
+        assert_eq!(
+            hits[0].attribution(),
+            format!("playing {}", hits[0].credit())
+        );
+        assert!(!hits[0].credit().contains(&hits[0].audio));
+        let exact = api.browse(Browse::Id("1"), 1).await.unwrap();
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].name, "Second");
+        assert!(api.browse(Browse::Id("2"), 1).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn invalid_browse_requests_never_reach_provider() {
+        let m = mock(vec![(200, response(None))], Duration::ZERO).await;
+        let api = client(&m, Duration::from_secs(2));
+        for (mode, page) in [
+            (Browse::Search(""), 1),
+            (Browse::Popular, 0),
+            (Browse::Tag("jazz"), 1001),
+            (Browse::Tag(" "), 1),
+            (Browse::Id("1"), 2),
+            (Browse::Id("１"), 1),
+            (Browse::Id("1&limit=100"), 1),
+            (Browse::Id("123456789012345678901"), 1),
+        ] {
+            assert!(api.browse(mode, page).await.is_err());
+        }
+        assert!(m.requests.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn fallback_is_once_and_short_query_never_fragments() {
         for (query, expected) in [("明天一定晴天", 2), ("a", 1)] {
@@ -363,6 +535,16 @@ mod tests {
             (429, "secret-marker".into(), "HTTP 429"),
             (500, "oops".into(), "HTTP 500"),
             (200, "not json secret-marker".into(), "invalid JSON"),
+            (
+                200,
+                response(Some("track")).replace("\"id\":\"1\"", "\"id\":\"2\",\"id\":\"1\""),
+                "invalid JSON",
+            ),
+            (
+                200,
+                page(vec![serde_json::json!({"name":"secret-marker"})]),
+                "invalid JSON",
+            ),
             (200, "x".repeat(MAX_RESPONSE + 1), "exceeds"),
             (
                 200,
@@ -410,6 +592,11 @@ mod tests {
             t.audio = url.into();
             assert!(!t.eligible());
         }
+        t = Track::fixture("1", "track");
+        t.shareurl = "https://www.jamendo.com/track/123".into();
+        assert!(!t.eligible());
+        t = Track::fixture("1", "\u{2066}\r\n");
+        assert!(!t.eligible());
         t = Track::fixture("1", "track");
         t.license_ccurl = "https://example.com/license".into();
         assert!(!t.eligible());

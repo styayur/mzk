@@ -1,4 +1,4 @@
-"""Package only mzk, documentation and dependency information; never bundle mpv."""
+"""Package mzk, the Windows tray, documentation and notices. Never bundle mpv."""
 import hashlib
 import json
 import pathlib
@@ -21,6 +21,8 @@ name = f'mzk-{version}-{platform}'
 archive = dist / (name + '.zip')
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
     z.write(binary, f'{name}/{exe}')
+    if platform.startswith('windows'):
+        z.write(binary.with_name('mzk-tray.exe'), f'{name}/mzk-tray.exe')
     for rel in ('README.md', 'README.zh-CN.md', 'LICENSE', 'SECURITY.md', 'THIRD_PARTY.md', 'CHANGELOG.md', '.env.example', 'Cargo.lock'):
         z.write(ROOT / rel, f'{name}/{rel}')
     for path in (ROOT / 'docs').glob('*.md'):

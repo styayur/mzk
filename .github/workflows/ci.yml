@@ -32,6 +32,8 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-targets --all-features
       - run: cargo build --release --locked --bin mzk --target ${{ matrix.target }}
+      - if: runner.os == 'Windows'
+        run: cargo build --release --locked --bin mzk-tray --target ${{ matrix.target }}
       - run: python scripts/package.py ${{ matrix.target }} ${{ matrix.platform }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

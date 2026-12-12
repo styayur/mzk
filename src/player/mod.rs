@@ -23,6 +23,48 @@ struct State {
     executable: PathBuf,
 }
 
+impl State {
+    fn alive(&self) -> Result<bool> {
+        match platform::birth(self.pid) {
+            Ok(birth) => Ok(birth == self.birth),
+            Err(_) if platform::definitely_exited(self.pid) => Ok(false),
+            Err(_) => bail!("cannot establish whether the recorded player exited"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum Control {
+    Status,
+    Pause,
+    Resume,
+    Toggle,
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    Stopped,
+    Playing,
+    Paused,
+}
+
+impl Status {
+    fn from_pause(paused: bool) -> Self {
+        if paused { Self::Paused } else { Self::Playing }
+    }
+}
+
+/// Control the existing player without looking up or launching an executable.
+pub async fn control(action: Control) -> Result<Status> {
+    Session::new()?.control(action).await
+}
+
+/// Read pause state and track under one lock. Never log or persist the private path/URL.
+pub async fn snapshot() -> Result<(Status, Option<String>)> {
+    Session::new()?.snapshot().await
+}
+
 #[derive(Debug)]
 pub struct Playback {
     pub reused: bool,
@@ -30,8 +72,37 @@ pub struct Playback {
     pub confirm_ms: u128,
 }
 pub struct Player {
-    dir: PathBuf,
+    session: Session,
     executable: PathBuf,
+}
+
+pub struct Session {
+    dir: PathBuf,
+}
+
+struct LaunchLock(File);
+
+impl Drop for LaunchLock {
+    fn drop(&mut self) {
+        // A parallel fork can retain a duplicate until exec. End the critical
+        // section explicitly instead of waiting for the last descriptor to close.
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn playback_lock_ends_even_if_a_duplicate_handle_remains_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let session = Session {
+        dir: temp.path().join("run"),
+    };
+    let guard = session.lock().unwrap();
+    let duplicate = guard.0.try_clone().unwrap();
+    assert!(session.lock().is_err());
+    drop(guard);
+    let _next = session.lock().unwrap();
+    drop(duplicate);
 }
 
 pub fn executable() -> Result<PathBuf> {
@@ -52,6 +123,7 @@ pub async fn check_version(executable: &Path) -> Result<()> {
     let mut command = Command::new(executable);
     command
         .args(["--no-config", "--version"])
+        .env_remove("JAMENDO_CLIENT_ID")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -82,19 +154,14 @@ pub async fn check_version(executable: &Path) -> Result<()> {
     Ok(())
 }
 
-impl Player {
-    #[cfg(feature = "test-support")]
-    pub fn isolated(executable: PathBuf, dir: PathBuf) -> Self {
-        Self { executable, dir }
-    }
-    pub fn new(executable: PathBuf) -> Result<Self> {
+impl Session {
+    fn new() -> Result<Self> {
         Ok(Self {
             dir: platform::runtime_path()?,
-            executable,
         })
     }
 
-    fn lock(&self) -> Result<File> {
+    fn lock(&self) -> Result<LaunchLock> {
         platform::secure_dir(&self.dir)?;
         let file = OpenOptions::new()
             .create(true)
@@ -104,12 +171,12 @@ impl Player {
             .open(self.dir.join("launch.lock"))?;
         file.try_lock()
             .context("another mzk invocation is changing playback; try again when it finishes")?;
-        Ok(file)
+        Ok(LaunchLock(file))
     }
 
     fn read_state(&self) -> Result<Option<State>> {
         let path = self.dir.join("player.json");
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(None);
         }
         if std::fs::metadata(&path)?.len() > 2048 {
@@ -125,6 +192,16 @@ impl Player {
             bail!("invalid player identity in runtime state");
         }
         Ok(Some(state))
+    }
+
+    fn live_state(&self) -> Result<Option<State>> {
+        if let Some(state) = self.read_state()? {
+            if state.alive()? {
+                return Ok(Some(state));
+            }
+            self.clear(&state)?;
+        }
+        Ok(None)
     }
 
     fn clear(&self, state: &State) -> Result<()> {
@@ -154,6 +231,97 @@ impl Player {
         Ok(ipc)
     }
 
+    // A control operation never launches or forcibly retires a player, even when
+    // the recorded process is live but its IPC endpoint is unavailable.
+    async fn with_player<T>(
+        &self,
+        run: impl AsyncFnOnce(State, Ipc<platform::Stream>) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let _guard = self.lock()?;
+        let Some(state) = self.live_state()? else {
+            return Ok(None);
+        };
+        timeout(Duration::from_secs(3), async {
+            let ipc = self.verified(&state).await?;
+            run(state, ipc).await.map(Some)
+        })
+        .await
+        .context("mpv control timed out")?
+    }
+
+    pub async fn snapshot(&self) -> Result<(Status, Option<String>)> {
+        let snapshot = self
+            .with_player(async |_, mut ipc| {
+                let status = Status::from_pause(ipc.paused().await?);
+                let path = ipc
+                    .command(json!(["get_property", "path"]))
+                    .await?
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .context("mpv returned an invalid track path")?
+                    .to_owned();
+                Ok((status, Some(path)))
+            })
+            .await?;
+        Ok(snapshot.unwrap_or((Status::Stopped, None)))
+    }
+
+    pub async fn control(&self, action: Control) -> Result<Status> {
+        let status = self
+            .with_player(async |state, mut ipc| {
+                let target = match action {
+                    Control::Status => None,
+                    Control::Pause => Some(true),
+                    Control::Resume => Some(false),
+                    Control::Toggle => Some(!ipc.paused().await?),
+                    Control::Stop => {
+                        // mpv can close IPC before replying. Confirm process exit instead.
+                        ipc.send(json!(["quit"])).await?;
+                        drop(ipc);
+                        while state.alive()? {
+                            sleep(Duration::from_millis(30)).await;
+                        }
+                        self.clear(&state)?;
+                        return Ok(Status::Stopped);
+                    }
+                };
+                if let Some(pause) = target {
+                    ipc.command(json!(["set_property", "pause", pause])).await?;
+                }
+                let paused = ipc.paused().await?;
+                if target.is_some_and(|expected| expected != paused) {
+                    bail!("mpv did not confirm the requested pause state");
+                }
+                Ok(Status::from_pause(paused))
+            })
+            .await?;
+        match status {
+            Some(value) => Ok(value),
+            None if matches!(action, Control::Status | Control::Stop) => Ok(Status::Stopped),
+            None => bail!("no managed player is running"),
+        }
+    }
+}
+
+impl Player {
+    #[cfg(feature = "test-support")]
+    pub fn isolated(executable: PathBuf, dir: PathBuf) -> Self {
+        Self {
+            executable,
+            session: Session { dir },
+        }
+    }
+    pub fn new(executable: PathBuf) -> Result<Self> {
+        Ok(Self {
+            session: Session::new()?,
+            executable,
+        })
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
     async fn ready(ipc: &mut Ipc<platform::Stream>, url: &str) -> Result<()> {
         loop {
             let path = ipc.command(json!(["get_property", "path"])).await;
@@ -166,7 +334,7 @@ impl Player {
         ipc.command(json!(["set_property", "pause", false])).await?;
         loop {
             if ipc.command(json!(["get_property", "core-idle"])).await? == false
-                && ipc.command(json!(["get_property", "pause"])).await? == false
+                && !ipc.paused().await?
             {
                 return Ok(());
             }
@@ -175,41 +343,34 @@ impl Player {
     }
 
     pub async fn play(&self, url: &str) -> Result<Playback> {
-        let _guard = self.lock()?;
-        if let Some(state) = self.read_state()? {
-            let identity = platform::birth(state.pid);
-            if identity.is_err() && !platform::definitely_exited(state.pid) {
-                bail!(
-                    "cannot establish whether the recorded player exited; refusing a second player"
-                );
-            }
-            if identity.is_ok_and(|b| b == state.birth) {
-                let connection = timeout(Duration::from_secs(1), self.verified(&state)).await;
-                if let Ok(Ok(mut ipc)) = connection {
-                    let result = timeout(CONFIRM, async {
-                        let start = Instant::now();
-                        ipc.replace(url).await?;
-                        Self::ready(&mut ipc, url).await?;
-                        Ok::<_, anyhow::Error>(Playback {
-                            reused: true,
-                            launch_ms: 0,
-                            confirm_ms: start.elapsed().as_millis(),
-                        })
+        let session = &self.session;
+        let _guard = session.lock()?;
+        if let Some(state) = session.live_state()? {
+            let connection = timeout(Duration::from_secs(1), session.verified(&state)).await;
+            if let Ok(Ok(mut ipc)) = connection {
+                let result = timeout(CONFIRM, async {
+                    let start = Instant::now();
+                    ipc.replace(url).await?;
+                    Self::ready(&mut ipc, url).await?;
+                    Ok::<_, anyhow::Error>(Playback {
+                        reused: true,
+                        launch_ms: 0,
+                        confirm_ms: start.elapsed().as_millis(),
                     })
-                    .await
-                    .context(
-                        "mpv replacement confirmation timed out; previous track may have stopped",
-                    )?;
-                    return result.context("managed player is alive but replacement failed; inspect its PID before retrying");
-                }
-                platform::retire(state.pid, &state.birth, &state.executable)
-                    .context("cannot safely recover stale IPC; inspect the recorded process")?;
+                })
+                .await
+                .context(
+                    "mpv replacement confirmation timed out; previous track may have stopped",
+                )?;
+                return result.context("managed player is alive but replacement failed; inspect its PID before retrying");
             }
-            self.clear(&state)?;
+            platform::retire(state.pid, &state.birth, &state.executable)
+                .context("cannot safely recover stale IPC; inspect the recorded process")?;
+            session.clear(&state)?;
         }
         check_version(&self.executable).await?;
         let token = format!("{:032x}", rand::random::<u128>());
-        let endpoint = platform::endpoint(&self.dir, &token);
+        let endpoint = platform::endpoint(&session.dir, &token);
         #[cfg(unix)]
         if endpoint.len() > 100 {
             bail!("runtime socket path too long; use a shorter XDG_RUNTIME_DIR");
@@ -225,6 +386,8 @@ impl Player {
             "--osd-level=0",
             "--load-scripts=no",
             "--ytdl=no",
+            "--autoload-files=no",
+            "--resume-playback=no",
             "--access-references=no",
             "--load-unsafe-playlists=no",
             "--idle=no",
@@ -253,14 +416,14 @@ impl Player {
                 token,
                 executable: std::fs::canonicalize(&self.executable)?,
             };
-            std::fs::write(self.dir.join("player.json"), serde_json::to_vec(&state)?)?;
+            std::fs::write(session.dir.join("player.json"), serde_json::to_vec(&state)?)?;
             let confirm = Instant::now();
             let confirmed = timeout(CONFIRM, async {
                 loop {
                     if child.try_wait()?.is_some() {
                         bail!("mpv exited before loading audio");
                     }
-                    if let Ok(mut ipc) = self.verified(&state).await {
+                    if let Ok(mut ipc) = session.verified(&state).await {
                         Self::ready(&mut ipc, url).await?;
                         return Ok::<_, anyhow::Error>(());
                     }
@@ -270,7 +433,7 @@ impl Player {
             .await
             .context("mpv loading confirmation timed out")?;
             if let Err(e) = confirmed {
-                self.clear(&state)?;
+                session.clear(&state)?;
                 return Err(e);
             }
             Ok(Playback {
@@ -283,8 +446,8 @@ impl Player {
         if result.is_err() {
             let _ = child.kill();
             let _ = child.wait();
-            if let Ok(Some(state)) = self.read_state() {
-                let _ = self.clear(&state);
+            if let Ok(Some(state)) = session.read_state() {
+                let _ = session.clear(&state);
             }
         }
         result
