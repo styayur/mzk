@@ -145,13 +145,22 @@ pub async fn check_version(executable: &Path) -> Result<()> {
         .unwrap_or("")
         .strip_prefix("mpv ")
         .unwrap_or("");
-    let nums: Vec<_> = version.split('.').take(2).map(str::parse::<u32>).collect();
-    if !output.status.success()
-        || !matches!(nums.as_slice(), [Ok(major), Ok(minor)] if *major > 0 || *minor >= 40)
-    {
+    if !output.status.success() || !supported_version(version) {
         bail!("mpv >= 0.40 is required (including restricted Windows IPC)");
     }
     Ok(())
+}
+#[test]
+fn mpv_versions() {
+    assert!(supported_version("v0.42.0"));
+    assert!(supported_version("0.40.0"));
+    assert!(!supported_version("v0.39.9"));
+    assert!(!supported_version("vv1.2"));
+}
+fn supported_version(version: &str) -> bool {
+    let version = version.strip_prefix('v').unwrap_or(version);
+    let nums: Vec<_> = version.split('.').take(2).map(str::parse::<u32>).collect();
+    matches!(nums.as_slice(), [Ok(major), Ok(minor)] if *major > 0 || *minor >= 40)
 }
 
 impl Session {
@@ -303,6 +312,25 @@ impl Session {
     }
 }
 
+// mpv on Windows reports canonical drive paths without Rust's verbatim prefix.
+pub fn same_source(expected: &str, actual: &str) -> bool {
+    #[cfg(windows)]
+    if expected != actual
+        && let Some(path) = expected.strip_prefix(r"\\?\")
+    {
+        return path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && path.get(1..3) == Some(":\\")
+            && path == actual;
+    }
+    expected == actual
+}
+#[cfg(windows)]
+#[test]
+fn windows_mpv_path() {
+    assert!(same_source(r"\\?\D:\曲库\月.wav", r"D:\曲库\月.wav"));
+    assert!(!same_source(r"\\?\D:\曲库\月.wav", r"D:\曲库\日.wav"));
+    assert!(!same_source("https://example/a", "https://example/b"));
+}
 impl Player {
     #[cfg(feature = "test-support")]
     pub fn isolated(executable: PathBuf, dir: PathBuf) -> Self {
@@ -326,7 +354,9 @@ impl Player {
         loop {
             let path = ipc.command(json!(["get_property", "path"])).await;
             let audio = ipc.command(json!(["get_property", "audio-params"])).await;
-            if path.is_ok_and(|p| p == url) && audio.is_ok_and(|a| a.is_object()) {
+            if path.is_ok_and(|p| p.as_str().is_some_and(|s| same_source(url, s)))
+                && audio.is_ok_and(|a| a.is_object())
+            {
                 break;
             }
             sleep(Duration::from_millis(40)).await;

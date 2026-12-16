@@ -1,10 +1,12 @@
 # mzk
 
+程序调用请参阅[机器接口 v1](docs/MACHINE.md)。命令行和托盘仍共用同一播放器。
+
 用 Windows 系统托盘或命令行点歌。两个入口共用一个独立的 mpv，可以在终端选歌，再从托盘暂停、继续或停止。
 
 [English](README.md) · [发行版本](https://github.com/styayur/mzk/releases) · [验证记录](docs/VERIFICATION.md)
 
-**[0.1.0-alpha.2](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.2) · Alpha。** 下载并解压对应平台的 ZIP 文件。Windows 与 Linux x86-64 都有 CLI，Windows 版另含系统托盘程序。真实在线串流和扬声器输出尚未验证。
+**[0.1.0-alpha.3](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.3) · Alpha。** 下载并解压对应平台的 ZIP 文件。Windows 与 Linux x86-64 都有 CLI，Windows 版另含系统托盘程序。真实串流与听感记录见验证文档。
 
 ## 从桌面开始
 

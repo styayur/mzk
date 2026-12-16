@@ -9,7 +9,7 @@ fn actual_cli_help_errors_and_credentials() {
     let version = Command::new(binary).arg("--version").output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "mzk 0.1.0-alpha.2"
+        concat!("mzk ", env!("CARGO_PKG_VERSION"))
     );
     for args in [vec!["c"], vec!["p", ""], vec!["stop"], vec!["p", "a", "b"]] {
         let out = Command::new(binary).args(args).output().unwrap();
@@ -124,4 +124,58 @@ fn local_play_and_control_across_cli_invocations() {
     assert_eq!(output(root, &["player", "pause"]).trim(), "paused");
     assert_eq!(output(root, &["player", "toggle"]).trim(), "playing");
     assert_eq!(output(root, &["player", "stop"]).trim(), "stopped");
+}
+#[test]
+fn machine_catalog_and_stale_refs() {
+    use serde_json::{Value, json};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let music = root.join("钢琴");
+    std::fs::create_dir(&music).unwrap();
+    for i in 0..100 {
+        std::fs::write(music.join(format!("春 - 月{i:03}.wav")), b"x").unwrap();
+    }
+    output(root, &["library", "add", music.to_str().unwrap()]);
+    let ask = |req: Value| {
+        let out = isolated(root)
+            .args(["machine-v1", &req.to_string()])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["api"], 1);
+        assert_eq!(v["ok"], out.status.success());
+        assert!(!v.to_string().contains(root.to_str().unwrap()));
+        v
+    };
+    let page = ask(json!({"op":"search","offset":90,"limit":2}));
+    assert_eq!(page["result"]["total"], 100);
+    let song = &page["result"]["rows"][0];
+    let id = &song["id"];
+    assert_eq!(song["title"], "月090");
+    assert_eq!(
+        &ask(json!({"op":"direct","query":"月090"}))["result"]["track"]["id"],
+        id
+    );
+    let req = json!({"op":"sample","seed":42,"exclude":[id]});
+    let first = ask(req.clone());
+    assert_eq!(first["result"]["total"], 99);
+    assert_eq!(first, ask(req));
+    assert_ne!(&first["result"]["track"]["id"], id);
+    let one = json!({"op":"sample","query":"月090","avoid":[id]});
+    assert_eq!(ask(one)["result"]["relaxed"], true);
+    assert_eq!(
+        ask(json!({"op":"sample","without":song["artist_id"]}))["error"],
+        "no_match"
+    );
+    std::fs::write(music.join("a.wav"), b"new").unwrap();
+    assert_eq!(
+        &ask(json!({"op":"direct","query":"月090"}))["result"]["track"]["id"],
+        id
+    );
+    std::fs::write(music.join("春 - 月090.wav"), b"changed").unwrap();
+    assert_eq!(ask(json!({"op":"play","id":id}))["error"], "stale");
+    assert_eq!(
+        ask(json!({"op":"play","id":id,"path":"bad"}))["error"],
+        "invalid_request"
+    );
 }
