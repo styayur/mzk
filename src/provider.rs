@@ -160,6 +160,7 @@ pub struct Jamendo {
     client: reqwest::Client,
     client_id: String,
     endpoint: String,
+    timeout: Duration,
 }
 
 impl Jamendo {
@@ -173,19 +174,24 @@ impl Jamendo {
                 "set JAMENDO_CLIENT_ID to your application's client ID from https://devportal.jamendo.com/"
             );
         }
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(2))
+        let client = Self::client(2, timeout)?;
+        Ok(Self {
+            client,
+            client_id,
+            endpoint,
+            timeout,
+        })
+    }
+
+    fn client(connect: u64, timeout: Duration) -> Result<reqwest::Client> {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(connect))
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .user_agent(concat!("mzk/", env!("CARGO_PKG_VERSION")))
             .build()
-            .context("could not initialize HTTPS client")?;
-        Ok(Self {
-            client,
-            client_id,
-            endpoint,
-        })
+            .context("could not initialize HTTPS client")
     }
 
     pub async fn search(&self, query: &str) -> Result<Vec<Track>> {
@@ -223,20 +229,31 @@ impl Jamendo {
     }
 
     async fn fetch(&self, mode: Browse<'_>, page: u16, budget: &mut Budget) -> Result<Vec<Track>> {
-        loop {
-            budget.attempts += 1;
-            match self.attempt(mode, page).await {
-                Err(e) if budget.retry && e.is::<Transient>() => {
-                    budget.retry = false;
-                    tokio::time::sleep(Duration::from_millis(rand::random_range(250..=500))).await;
-                }
-                result => return result,
+        budget.attempts += 1;
+        match self.attempt(&self.client, mode, page).await {
+            Err(e) if budget.retry && e.is::<Transient>() => {
+                budget.retry = false;
+                tokio::time::sleep(Duration::from_millis(rand::random_range(250..=500))).await;
+                // A second 2 s handshake can fail for the same reason as the first.
+                // Reconnect with a fresh pool and a longer, still bounded deadline.
+                let client = Self::client(
+                    6,
+                    self.timeout.saturating_mul(2).min(Duration::from_secs(10)),
+                )?;
+                budget.attempts += 1;
+                self.attempt(&client, mode, page).await
             }
+            result => result,
         }
     }
 
-    async fn attempt(&self, mode: Browse<'_>, page: u16) -> Result<Vec<Track>> {
-        let mut request = self.client.get(&self.endpoint).query(&[
+    async fn attempt(
+        &self,
+        client: &reqwest::Client,
+        mode: Browse<'_>,
+        page: u16,
+    ) -> Result<Vec<Track>> {
+        let mut request = client.get(&self.endpoint).query(&[
             ("client_id", self.client_id.as_str()),
             ("format", "json"),
             ("limit", &PAGE_SIZE.to_string()),
@@ -667,10 +684,23 @@ mod tests {
         assert_eq!(m.requests.lock().unwrap().len(), 1);
     }
     #[tokio::test]
+    async fn slower_second_response_has_room_to_finish() {
+        let m = mock(
+            vec![(200, response(Some("Moon"))); 2],
+            Duration::from_millis(220),
+        )
+        .await;
+        let (_, attempts) = client(&m, Duration::from_millis(150))
+            .select_with_retry("Moon", &mut StdRng::seed_from_u64(4), true)
+            .await
+            .unwrap();
+        assert_eq!(attempts, 2);
+    }
+    #[tokio::test]
     async fn recovery_after_timeout() {
         let m = mock(
             vec![(200, response(Some("Moon"))); 2],
-            Duration::from_millis(160),
+            Duration::from_millis(300),
         )
         .await;
         let err = client(&m, Duration::from_millis(80))

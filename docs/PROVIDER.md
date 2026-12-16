@@ -12,7 +12,7 @@ The terms allow free non-commercial API use subject to each track's Creative Com
 
 ## Optional recovery
 
-By default there is no retry. MZK_JAMENDO_RETRY=1 applies only to mzk p. One extra GET is allowed across the original and fallback searches, after 250–500 ms of jitter. Transport failures and HTTP 408, 502, 503 and 504 qualify. Retry-After, rate limits, authentication failures, API errors, malformed metadata and oversized responses stop immediately. Each attempt retains its 6 s deadline and 1 MiB cap. At most three requests precede playback. An accepted player action, an unconfirmed stream and a model response are never replayed. The flag cannot repair a failing audio CDN.
+By default there is no retry. MZK_JAMENDO_RETRY=1 applies only to mzk p. One extra GET is allowed across the original and fallback searches, after 250–500 ms of jitter. Transport failures and HTTP 408, 502, 503 and 504 qualify. Retry-After, rate limits, authentication failures, API errors, malformed metadata and oversized responses stop immediately. Initial lookups retain 2 s connection and 6 s total limits. Only the retry uses a fresh pool with 6 s connection and 10 s total limits. Each response is capped at 1 MiB. At most three requests precede playback. An accepted player action, an unconfirmed stream and a model response are never replayed. The flag cannot repair a failing audio CDN.
 
 ## Credentials and requests
 
