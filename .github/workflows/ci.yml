@@ -43,3 +43,12 @@ jobs:
           name: mzk-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
+
+      - name: Smoke test published package
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" -p '*${{ matrix.platform }}*' -D public
+          python scripts/verify.py ${{ matrix.platform }}

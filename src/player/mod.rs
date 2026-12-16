@@ -314,16 +314,15 @@ impl Session {
 
 // mpv on Windows reports canonical drive paths without Rust's verbatim prefix.
 pub fn same_source(expected: &str, actual: &str) -> bool {
-    if expected == actual {
-        return true;
-    }
     #[cfg(windows)]
-    if let Some(path) = expected.strip_prefix(r"\\?\") {
+    if expected != actual
+        && let Some(path) = expected.strip_prefix(r"\\?\")
+    {
         return path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
             && path.get(1..3) == Some(":\\")
             && path == actual;
     }
-    false
+    expected == actual
 }
 #[cfg(windows)]
 #[test]
