@@ -1,5 +1,11 @@
 # Verification record
 
+## Alpha 3 live checks (Windows, 2026-12-16)
+
+The Alpha 2 binary rejected official mpv v0.42.0. The first candidate decoded a Unicode WAV through WASAPI but timed out comparing its drive path against the verbatim path. Both regressions have targeted tests.
+
+Separate live requests with a user-provided environment credential returned 40 distinct-page results per search page, weekly results and jazz results. Earlier requests intermittently failed. A real track lookup reached confirmed playback and stop. These are observations of a development build, independent of CI and speaker confirmation. Repeat manually with JAMENDO_CLIENT_ID set and mzk search piano, mzk search piano --page 2, mzk discover, mzk discover jazz and mzk track followed by a returned ID. Stop via mzk player stop. Never publish responses, URLs or credentials.
+
 ## 0.1.0-alpha.2 desktop and catalog work, 2026-12-12 (Asia/Shanghai)
 
 Local host was Windows x86-64 with Rust 1.100.1. The default MSVC check failed because `link.exe` was absent. Subsequent checks used the installed `stable-x86_64-pc-windows-gnu` toolchain. These observations cover the local working tree before the version bump and dependency patches. See the [Alpha 2 release](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.2) for Windows MSVC and Linux GNU CI evidence tied to the published commit.

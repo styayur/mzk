@@ -1,10 +1,12 @@
 # mzk
 
+For integrations see [machine v1](docs/MACHINE.md). Human commands and the tray share the same player.
+
 Play a song from the Windows notification area or the command line. Both use the same detached mpv player. Start music in a terminal, close the terminal and pause or switch songs from the tray.
 
 [简体中文](README.zh-CN.md) · [Releases](https://github.com/styayur/mzk/releases) · [Verification](docs/VERIFICATION.md)
 
-**[0.1.0-alpha.2](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.2) · Alpha.** Download and extract the ZIP for your platform. The CLI supports Windows and Linux x86-64. The Windows archive also includes a system tray application. Real streaming and speaker output remain unverified.
+**[0.1.0-alpha.3](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.3) · Alpha.** Download and extract the ZIP for your platform. The CLI supports Windows and Linux x86-64. The Windows archive also includes a system tray application. See the verification record for live streaming and speaker checks.
 
 ## Start from the desktop
 

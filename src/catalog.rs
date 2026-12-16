@@ -50,7 +50,10 @@ impl Song {
 
     pub fn matches_path(&self, path: &str) -> bool {
         match self {
-            Self::Local(t) => t.path == std::path::Path::new(path),
+            Self::Local(t) => t
+                .path
+                .to_str()
+                .is_some_and(|expected| player::same_source(expected, path)),
             Self::Jamendo(t) => t.audio == path,
         }
     }

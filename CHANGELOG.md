@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.3
+
+- Add machine-v1 for offline search, conditional playback, full-catalog sampling and verified player controls.
+- Accept mpv v-prefixed version reports. Recognize equivalent Windows drive paths returned by mpv.
+- 保留原命令和托盘，新增带版本的本地曲库接口，修复 Windows 路径和 mpv 版本识别。
+
 ## 0.1.0-alpha.2
 
 - Browse local music folders offline, search Unicode titles, artists and albums, and play by result number or shuffle a single match.

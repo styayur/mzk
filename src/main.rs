@@ -1,3 +1,4 @@
+mod machine;
 use anyhow::{Context, Result};
 use clap::Parser;
 use mzk::{
@@ -21,6 +22,10 @@ async fn main() {
 async fn run(cli: Cli) -> Result<()> {
     let began = Instant::now();
     let (song, requests, search_ms) = match cli.command {
+        Command::MachineV1 { request } => {
+            machine::run(&request).await;
+            return Ok(());
+        }
         Command::P { text } => {
             let provider = catalog::jamendo()?;
             player::executable()?;

@@ -14,6 +14,8 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Machine protocol v1, one JSON request and one JSON response
+    MachineV1 { request: String },
     /// Find and play a song; text is treated literally, without intent analysis
     P {
         #[arg(value_parser = validate_text, allow_hyphen_values = true)]
