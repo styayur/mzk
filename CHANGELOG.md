@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+Add opt-in metadata recovery for mzk p. One retry budget spans both searches, before any player operation. Report actual request count on success. Preserve default behavior and local CLI, tray and player state.
+
+为在线点歌增加可选的元数据请求恢复。两次搜索共用一次重试额度，播放器操作不重试。
+
 ## 0.1.0-alpha.3
 
 - Add machine-v1 for offline search, conditional playback, full-catalog sampling and verified player controls.

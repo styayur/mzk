@@ -4,7 +4,7 @@ Pass one JSON argument, for example `mzk machine-v1 '{"op":"capabilities"}'`. Su
 
 | op | Input and result |
 |---|---|
-| capabilities | package version and feature names |
+| capabilities | package version and feature names. jamendo_retry advertises optional recovery on the separate p command |
 | search | optional literal query, zero-based offset, limit 0–256 (default 40). Returns total, skipped, offset and rows. Use limit 0 for counts. |
 | direct | query must uniquely equal a title or display label across all matches. Returns track or ambiguous/no_match. |
 | sample | optional query, u64 seed, exclude, avoid, artists, only and without. Returns track, total after hard filtering and relaxed. |

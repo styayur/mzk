@@ -30,7 +30,10 @@ async fn run(cli: Cli) -> Result<()> {
             let provider = catalog::jamendo()?;
             player::executable()?;
             let search = Instant::now();
-            let (track, requests) = provider.select(&text, &mut rand::rng()).await?;
+            let retry = std::env::var("MZK_JAMENDO_RETRY").as_deref() == Ok("1");
+            let (track, requests) = provider
+                .select_with_retry(&text, &mut rand::rng(), retry)
+                .await?;
             (Song::Jamendo(track), requests, search.elapsed().as_millis())
         }
         Command::Library { action } => {

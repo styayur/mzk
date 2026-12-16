@@ -26,7 +26,7 @@ If selection is empty, one random contiguous fragment of 2–12 original graphem
 
 Explicit browsing uses one request per action. Search respects provider relevance. The weekly view groups by artist. Genre or instrument browsing uses tags with a weekly boost. ID lookup requires the matching numeric ID. Each view preserves response order, collapses duplicate IDs and enforces eligibility before exposing candidates. No automatic scoring or fallback applies to explicit browsing. See [provider details](PROVIDER.md).
 
-`src/provider.rs` uses one reusable reqwest client: TLS, 2 s connect and 6 s entire request/body deadline, redirects disabled, retries disabled, 1 MiB streamed JSON cap and 40 results maximum. All transport/JSON failures have fixed local messages; response bodies, server messages and reqwest URLs never enter error logs. A normal match costs one API request and zero resolve requests; an empty match costs at most two. Audio streaming requests and redirects performed by mpv are separate, not hidden inside these API counts. No audio preflight or proxying is performed.
+`src/provider.rs` uses one reusable reqwest client: TLS, 2 s connect and 6 s entire request/body deadline, redirects disabled, automatic HTTP client retries disabled (see PROVIDER.md for optional application recovery), 1 MiB streamed JSON cap and 40 results maximum. All transport/JSON failures have fixed local messages; response bodies, server messages and reqwest URLs never enter error logs. A normal match costs one API request and zero resolve requests; an empty match costs at most two. Audio streaming requests and redirects performed by mpv are separate, not hidden inside these API counts. No audio preflight or proxying is performed.
 
 ## State, ownership and serialization
 

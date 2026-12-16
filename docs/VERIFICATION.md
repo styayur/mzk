@@ -1,5 +1,9 @@
 # Verification record
 
+## Alpha 4
+
+Loopback tests exercise 503 recovery, the shared original/fragment retry budget, timeout exhaustion, Retry-After and permanent failures. Tests use synthetic data. For a separate live check set JAMENDO_CLIENT_ID privately, MZK_DIAGNOSTICS=1 and MZK_JAMENDO_RETRY=1, run mzk p piano and inspect only timings, player status and counts. Do not publish raw output.
+
 ## Alpha 3 live checks (Windows, 2026-12-16)
 
 The Alpha 2 binary rejected official mpv v0.42.0. The first candidate decoded a Unicode WAV through WASAPI but timed out comparing its drive path against the verbatim path. Both regressions have targeted tests.
