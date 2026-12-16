@@ -97,7 +97,7 @@ async fn execute(req: Request) -> Result<Value> {
     let query = match &req {
         Request::Capabilities {} => {
             return Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"),"features":["search","sample","weighted","direct","conditional_play","player"]}),
+                json!({"version":env!("CARGO_PKG_VERSION"),"features":["search","sample","weighted","direct","conditional_play","player","jamendo_retry"]}),
             );
         }
         Request::Player { action } => {

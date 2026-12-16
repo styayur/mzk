@@ -131,6 +131,31 @@ struct Headers {
     code: u32,
 }
 
+// One optional retry shared by the original search and its fragment fallback.
+// Nothing after selection (including mpv IPC) is inside this boundary.
+#[derive(Default)]
+struct Budget {
+    retry: bool,
+    attempts: usize,
+}
+#[derive(Debug)]
+struct Transient(&'static str);
+impl std::fmt::Display for Transient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Transient {}
+fn transport(error: reqwest::Error) -> anyhow::Error {
+    Transient(if error.is_timeout() {
+        "Jamendo metadata timed out"
+    } else if error.is_connect() {
+        "Jamendo connection failed"
+    } else {
+        "Jamendo metadata interrupted"
+    })
+    .into()
+}
 pub struct Jamendo {
     client: reqwest::Client,
     client_id: String,
@@ -194,6 +219,23 @@ impl Jamendo {
     }
 
     async fn request(&self, mode: Browse<'_>, page: u16) -> Result<Vec<Track>> {
+        self.fetch(mode, page, &mut Budget::default()).await
+    }
+
+    async fn fetch(&self, mode: Browse<'_>, page: u16, budget: &mut Budget) -> Result<Vec<Track>> {
+        loop {
+            budget.attempts += 1;
+            match self.attempt(mode, page).await {
+                Err(e) if budget.retry && e.is::<Transient>() => {
+                    budget.retry = false;
+                    tokio::time::sleep(Duration::from_millis(rand::random_range(250..=500))).await;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn attempt(&self, mode: Browse<'_>, page: u16) -> Result<Vec<Track>> {
         let mut request = self.client.get(&self.endpoint).query(&[
             ("client_id", self.client_id.as_str()),
             ("format", "json"),
@@ -216,10 +258,20 @@ impl Jamendo {
             ]),
             Browse::Id(id) => request.query(&[("id", id)]),
         };
-        let response = request
-            .send()
-            .await
-            .map_err(|_| anyhow::anyhow!("Jamendo request failed or timed out (no retry)"))?;
+        let response = request.send().await.map_err(transport)?;
+        if matches!(response.status().as_u16(), 408 | 502 | 503 | 504)
+            && !response
+                .headers()
+                .contains_key(reqwest::header::RETRY_AFTER)
+        {
+            return Err(Transient(match response.status().as_u16() {
+                408 => "Jamendo HTTP 408",
+                502 => "Jamendo HTTP 502",
+                503 => "Jamendo HTTP 503",
+                _ => "Jamendo HTTP 504",
+            })
+            .into());
+        }
         if !response.status().is_success() {
             bail!("Jamendo HTTP {} (no retry)", response.status().as_u16());
         }
@@ -231,11 +283,7 @@ impl Jamendo {
         }
         let mut response = response;
         let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| anyhow::anyhow!("Jamendo response interrupted or timed out"))?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(transport)? {
             if bytes.len() + chunk.len() > MAX_RESPONSE {
                 bail!("Jamendo response exceeds 1 MiB");
             }
@@ -267,16 +315,31 @@ impl Jamendo {
     }
 
     pub async fn select(&self, original: &str, rng: &mut impl rand::Rng) -> Result<(Track, usize)> {
-        let tracks = self.search(original).await?;
+        self.select_with_retry(original, rng, false).await
+    }
+
+    pub async fn select_with_retry(
+        &self,
+        original: &str,
+        rng: &mut impl rand::Rng,
+        retry: bool,
+    ) -> Result<(Track, usize)> {
+        let mut budget = Budget { retry, attempts: 0 };
+        let tracks = self.fetch(Browse::Search(original), 1, &mut budget).await?;
         if let Some(t) = crate::matching::choose(original, &tracks, rng) {
-            return Ok((t.clone(), 1));
+            return Ok((t.clone(), budget.attempts));
         }
         if let Some(fragment) = crate::matching::fragment(original, rng) {
-            let tracks = self.search(&fragment).await?;
+            let tracks = self
+                .fetch(Browse::Search(&fragment), 1, &mut budget)
+                .await?;
             // The fragment becomes the matching query; unrelated discovery is deliberately omitted.
             if let Some(t) = crate::matching::choose(&fragment, &tracks, rng) {
-                return Ok((t.clone(), 2));
+                return Ok((t.clone(), budget.attempts));
             }
+        }
+        if budget.attempts > 2 {
+            bail!("no playable, licensed character match after bounded search (3 requests)")
         }
         bail!("no playable, licensed character match after bounded search (at most 2 requests)")
     }
@@ -329,6 +392,13 @@ mod tests {
     }
 
     async fn mock(responses: Vec<(u16, String)>, delay: Duration) -> Mock {
+        mock_with_headers(responses, delay, "").await
+    }
+    async fn mock_with_headers(
+        responses: Vec<(u16, String)>,
+        delay: Duration,
+        headers: &'static str,
+    ) -> Mock {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -354,7 +424,7 @@ mod tests {
                     .push(String::from_utf8(request).unwrap());
                 tokio::time::sleep(delay).await;
                 let response = format!(
-                    "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status} Mock\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
@@ -528,6 +598,87 @@ mod tests {
                 .1,
             2
         );
+    }
+    #[tokio::test]
+    async fn transient_recovery_is_read_only_and_bounded() {
+        let m = mock(
+            vec![(503, "untrusted".into()), (200, response(Some("Moon")))],
+            Duration::ZERO,
+        )
+        .await;
+        let (track, n) = client(&m, Duration::from_secs(2))
+            .select_with_retry("Moon", &mut StdRng::seed_from_u64(4), true)
+            .await
+            .unwrap();
+        assert_eq!(track.name, "Moon");
+        assert_eq!(n, 2);
+        {
+            let sent = m.requests.lock().unwrap();
+            assert_eq!(sent.len(), 2);
+            assert_eq!(sent[0], sent[1]);
+        }
+        let m = mock(
+            vec![
+                (502, String::new()),
+                (200, response(None)),
+                (504, String::new()),
+                (200, response(Some("Moon"))),
+            ],
+            Duration::ZERO,
+        )
+        .await;
+        let err = client(&m, Duration::from_secs(2))
+            .select_with_retry("Moon", &mut StdRng::seed_from_u64(4), true)
+            .await
+            .unwrap_err();
+        assert_eq!(m.requests.lock().unwrap().len(), 3);
+        assert!(err.to_string().contains("504"));
+        for status in [400, 401, 403, 429, 500, 200] {
+            let m = mock(
+                vec![
+                    (status, "secret-marker".into()),
+                    (200, response(Some("Moon"))),
+                ],
+                Duration::ZERO,
+            )
+            .await;
+            let err = client(&m, Duration::from_secs(2))
+                .select_with_retry("Moon", &mut StdRng::seed_from_u64(4), true)
+                .await
+                .unwrap_err();
+            assert_eq!(m.requests.lock().unwrap().len(), 1);
+            assert!(!err.to_string().contains("secret-marker"));
+        }
+    }
+    #[tokio::test]
+    async fn retry_after_stops_automatic_recovery() {
+        let m = mock_with_headers(
+            vec![(503, String::new()), (200, response(Some("Moon")))],
+            Duration::ZERO,
+            "Retry-After: 30\r\n",
+        )
+        .await;
+        assert!(
+            client(&m, Duration::from_secs(2))
+                .select_with_retry("Moon", &mut StdRng::seed_from_u64(4), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(m.requests.lock().unwrap().len(), 1);
+    }
+    #[tokio::test]
+    async fn recovery_after_timeout() {
+        let m = mock(
+            vec![(200, response(Some("Moon"))); 2],
+            Duration::from_millis(160),
+        )
+        .await;
+        let err = client(&m, Duration::from_millis(80))
+            .select_with_retry("Moon", &mut StdRng::seed_from_u64(4), true)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("timed out"));
+        assert_eq!(m.requests.lock().unwrap().len(), 2);
     }
     #[tokio::test]
     async fn network_errors_are_bounded_and_redacted() {
