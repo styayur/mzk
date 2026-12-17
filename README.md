@@ -1,21 +1,20 @@
 # mzk
 
-Set MZK_JAMENDO_RETRY=1 for one optional retry during mzk p metadata lookup. See [network policy](docs/PROVIDER.md).
-
-For integrations see [machine v1](docs/MACHINE.md). Human commands and the tray share the same player.
-
 Play a song from the Windows notification area or the command line. Both use the same detached mpv player. Start music in a terminal, close the terminal and pause or switch songs from the tray.
 
 [简体中文](README.zh-CN.md) · [Releases](https://github.com/styayur/mzk/releases) · [Verification](docs/VERIFICATION.md)
 
-**[0.1.0-alpha.4](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.4) · Alpha.** Download and extract the ZIP for your platform. The CLI supports Windows and Linux x86-64. The Windows archive also includes a system tray application. See the verification record for live streaming and speaker checks.
+Download the [0.1.0-alpha.4 ZIP](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.4) for Windows or Linux x86-64. This is an **alpha**. Windows binaries are unsigned. Check the SHA-256 file before extracting, then add the extracted directory to PATH for CLI use.
+
+## Install mpv
+
+Install a trusted [mpv build](https://mpv.io/installation/) **0.40 or newer** with audio output and JSON IPC. Put its directory on an absolute PATH entry or set `MZK_MPV` to the absolute executable path. You can use **Edit environment variables for your account** in Windows and restart mzk. The app never downloads or bundles mpv.
 
 ## Start from the desktop
 
-1. Install a trusted [mpv build](https://mpv.io/installation/) **0.40 or newer** with audio output and JSON IPC. Put its directory on an absolute PATH entry or set `MZK_MPV` to the absolute executable path. You can use **Edit environment variables for your account** in Windows and restart mzk. The app never downloads or bundles mpv.
-2. Double-click `mzk-tray.exe`. Choose **Local music → + Folder** and select your music directory. No shell or Jamendo credentials are needed. You can also launch it with `mzk tray` in a Windows terminal.
-3. Search by title, artist or album. Press Enter to search and double-click a song to play. Clear the search and submit again to rescan all folders. Previous and Next move through the current page, wrapping at the ends. **Mix local** plays one random song from the entire local library. Playback ends at the end of the song.
-4. Close the window or press Esc to hide it. Left-click the tray icon or launch again to reopen. Right-click the icon for quick controls. Exiting the tray keeps the current song playing. Use **Stop** to end playback.
+1. Double-click `mzk-tray.exe`. Choose **Local music → + Folder** and select your music directory. No shell or Jamendo credentials are needed. You can also launch it with `mzk tray` in a Windows terminal.
+2. Search by title, artist or album. Press Enter to search and double-click a song to play. Clear the search and submit again to rescan all folders. Previous and Next move through the current page, wrapping at the ends. **Mix local** plays one random song from the entire local library. Playback ends at the end of the song.
+3. Close the window or press Esc to hide it. Left-click the tray icon or launch again to reopen. Right-click the icon for quick controls. Exiting the tray keeps the current song playing. Use **Stop** to end playback.
 
 The interface uses Chinese or English according to the Windows display language. It does not install a startup task. After configuring Jamendo, use the source selector to browse online results and see links and license details.
 
@@ -25,25 +24,22 @@ The CLI runs in your preferred shell. Substitute your own music folder.
 
 ```sh
 mzk library add "$HOME/Music"
-mzk library list
 mzk local
 mzk local "moonlight"
 mzk local "moonlight" --play 1
-mzk local --page 2
-mzk local --shuffle
 mzk player status
 mzk player pause
 mzk player resume
-mzk player toggle
 mzk player stop
-mzk library remove "$HOME/Music"
 ```
 
-On Windows, try `mzk library add "D:\Music"`. Each page holds up to 40 songs. Result numbers start at 1 and continue across pages. Repeat the query with `--play N` to play its Nth match. Recheck the numbers after changing files. Use `mzk local "moonlight" --shuffle` to pick one matching track at random. Removing a folder from the library leaves all files in place.
+On Windows, try `mzk library add "D:\Music"`. Each page holds up to 40 songs. Result numbers start at 1 and continue across pages. Repeat the query with `--play N` to play its Nth match. Recheck the numbers after changing files. Use `mzk local "moonlight" --shuffle` to pick one matching track at random. Run `mzk library remove "$HOME/Music"` to unregister a folder. Removing a folder from the library leaves all files in place.
 
 - Searches rescan on demand. Supported extensions include MP3, FLAC, WAV, M4A, AAC, Ogg and Opus. Decoding depends on mpv. Names come from layouts like `Artist - Title.flac` and `Artist/Album/01 Title.mp3`. Embedded tags are not read.
 - Matching uses Unicode normalization and lowercase mapping, preferring exact hits. Scanning supports up to 64 folders and 32 subdirectory levels. A scan over 100,000 entries fails with a request to narrow the selection. Links, reparse points and playlist extensions are skipped. Select local drive paths on Windows.
 - Choose trusted music folders. Local searches never send filenames or queries to Jamendo. Playback controls work without credentials or another search and target only the verified player.
+
+[Machine protocol v1](docs/MACHINE.md) covers local automation and stable track IDs.
 
 ## Jamendo streaming
 
@@ -59,15 +55,9 @@ Register an application at the [Jamendo developer portal](https://devportal.jame
 
 Each browsed page makes one request for up to 40 tracks. Results retain provider order and exclude missing attribution, untrusted stream addresses and unsupported licenses. Jamendo focuses on independent music and may lack a particular work or artist.
 
-`mzk p` still searches the original text, scores grapheme overlap, contiguous fragments, edit distance and subsequences, then samples among strong matches. If none qualify it tries at most one fragment. No intent analysis or LLM is used. Quote the input as a single argument. Use `mzk p -- "--help"` for help-like text. Blank searches, more than 256 graphemes or more than 4096 UTF-8 bytes are rejected.
+`mzk p` searches the original text, scores grapheme overlap, contiguous fragments, edit distance and subsequences, then samples among strong matches. If none qualify it tries at most one fragment. No intent analysis or LLM is used. Quote the input as a single argument. Use `mzk p -- "--help"` for help-like text. Blank searches, more than 256 graphemes or more than 4096 UTF-8 bytes are rejected.
 
-Playback prints actual metadata after confirmation. This is an illustrative Jamendo result.
-
-```text
-playing Artist — Track
-Jamendo · https://www.jamendo.com/track/TRACK_ID
-License: https://creativecommons.org/licenses/by/4.0/ (unmodified stream)
-```
+Set `MZK_JAMENDO_RETRY=1` to allow one [metadata retry](docs/PROVIDER.md) for `mzk p`. Player actions are never retried.
 
 ## Build and verify
 
@@ -81,14 +71,7 @@ cargo build --release --locked --bin mzk
 cargo build --release --locked --bin mzk-tray
 ```
 
-Executables appear in `target/release`. Add its directory to PATH to use the CLI anywhere. Windows builds are unsigned. For [release archives](https://github.com/styayur/mzk/releases), compare the SHA-256 with the adjacent checksum file before extracting.
-
-```sh
-cargo fmt --all -- --check
-cargo check --locked --all-targets --all-features
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-targets --all-features
-```
+Find the binaries in `target/release`. See [architecture](docs/ARCHITECTURE.md) for how the CLI and tray share a player.
 
 [CI](https://github.com/styayur/mzk/actions/workflows/ci.yml) checks both platforms. The synthetic player built by `test-support` stays out of release packages. See [verification](docs/VERIFICATION.md) for separate live service, real mpv and interactive desktop checks.
 
