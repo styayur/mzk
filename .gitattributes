@@ -1,0 +1,3 @@
+
+# Dependabot Cargo entry matching requires LF in the repository blob.
+/Cargo.lock text eol=lf
