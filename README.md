@@ -12,6 +12,8 @@ Install a trusted [mpv build](https://mpv.io/installation/) **0.40 or newer** wi
 
 ## Start from the desktop
 
+![Local library and playback controls in the Windows tray window](docs/tray.png)
+
 1. Double-click `mzk-tray.exe`. Choose **Local music → + Folder** and select your music directory. No shell or Jamendo credentials are needed. You can also launch it with `mzk tray` in a Windows terminal.
 2. Search by title, artist or album. Press Enter to search and double-click a song to play. Clear the search and submit again to rescan all folders. Previous and Next move through the current page, wrapping at the ends. **Mix local** plays one random song from the entire local library. Playback ends at the end of the song.
 3. Close the window or press Esc to hide it. Left-click the tray icon or launch again to reopen. Right-click the icon for quick controls. Exiting the tray keeps the current song playing. Use **Stop** to end playback.
