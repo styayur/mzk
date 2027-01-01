@@ -4,7 +4,7 @@ Play a song from the Windows notification area or the command line. Both use the
 
 [简体中文](README.zh-CN.md) · [Releases](https://github.com/styayur/mzk/releases) · [Verification](docs/VERIFICATION.md)
 
-Download the [0.1.0-alpha.4 ZIP](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.4) for Windows or Linux x86-64. This is an **alpha**. Windows binaries are unsigned. Check the SHA-256 file before extracting, then add the extracted directory to PATH for CLI use.
+Download the [0.1.0-alpha.4 ZIP](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.4) for Windows or Linux x86-64. This is an **alpha**. Windows binaries are unsigned. Download the matching `.sha256` file. Compare its digest with the SHA-256 of the ZIP before extracting it. Add the extracted directory to PATH for CLI use.
 
 ## Install mpv
 
@@ -15,7 +15,7 @@ Install a trusted [mpv build](https://mpv.io/installation/) **0.40 or newer** wi
 ![Local library and playback controls in the Windows tray window](docs/tray.png)
 
 1. Double-click `mzk-tray.exe`. Choose **Local music → + Folder** and select your music directory. No shell or Jamendo credentials are needed. You can also launch it with `mzk tray` in a Windows terminal.
-2. Search by title, artist or album. Press Enter to search and double-click a song to play. Clear the search and submit again to rescan all folders. Previous and Next move through the current page, wrapping at the ends. **Mix local** plays one random song from the entire local library. Playback ends at the end of the song.
+2. Search by title, artist or album. Press Enter to search and double-click a song to play. Clear the search and submit again to rescan all folders. Previous and Next move through the current page, wrapping at the ends. **Mix local** plays one random song from the entire local library. mpv exits when the song ends.
 3. Close the window or press Esc to hide it. Left-click the tray icon or launch again to reopen. Right-click the icon for quick controls. Exiting the tray keeps the current song playing. Use **Stop** to end playback.
 
 The interface uses Chinese or English according to the Windows display language. It does not install a startup task. After configuring Jamendo, use the source selector to browse online results and see links and license details.
@@ -59,7 +59,7 @@ Each browsed page makes one request for up to 40 tracks. Results retain provider
 
 `mzk p` searches the original text, scores grapheme overlap, contiguous fragments, edit distance and subsequences, then samples among strong matches. If none qualify it tries at most one fragment. No intent analysis or LLM is used. Quote the input as a single argument. Use `mzk p -- "--help"` for help-like text. Blank searches, more than 256 graphemes or more than 4096 UTF-8 bytes are rejected.
 
-Set `MZK_JAMENDO_RETRY=1` to allow one [metadata retry](docs/PROVIDER.md) for `mzk p`. Player actions are never retried.
+Set `MZK_JAMENDO_RETRY=1` to allow one [metadata retry](docs/PROVIDER.md) for `mzk p`. The original query and fragment search share that single retry. Player actions are never retried.
 
 ## Build and verify
 

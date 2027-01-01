@@ -40,11 +40,11 @@ cargo test --locked --features test-support --test tray -- --ignored --nocapture
 
 No trusted mpv executable was configured or on PATH, and no registered Jamendo ID was configured. Actual decoding, speaker output, real streaming, a fresh installation, selecting a real folder through the picker and physical mouse interaction still require acceptance testing. No player executable or music was downloaded.
 
-## Historical release record
+## Historical release record · Alpha 1
 
 Date: 2026-10-27, Asia/Singapore. Version: 0.1.0-alpha.1. Alpha records implemented behavior and explicit gaps; neither a version nor CI success establishes production stability.
 
-## Environment and executed checks
+### Environment and executed checks
 
 Local host: Windows, Rust/Cargo 1.98.1, actual compiler host x86_64-pc-windows-msvc (`rustc -vV`). A separate rustup shim reports GNU targets, but is not the compiler on PATH. Compiler reports a localized linker informational warning when creating import libraries; Clippy's source checks remain warning-free after repairs. GitHub CI additionally targets Windows MSVC and Linux GNU using stable Rust. WSL Ubuntu has neither Rust nor mpv and is not claimed as a tested host.
 
@@ -68,7 +68,7 @@ The offline detached-process test exposed inherited Windows output handles. The 
 
 The [initial CI run](https://github.com/styayur/mzk/actions/runs/40443252736) passed both platforms' format, check, Clippy, offline tests and release builds, then failed when ZIP packaging encountered pre-1980 crate license timestamps. Packaging now clamps those timestamps using the standard ZIP library option; local packaging and archive CRC/checksum checks passed after the repair. Final publication requires the corrected CI run to pass.
 
-## Real service and audio
+### Real service and audio
 
 No registered application client ID is configured. No mpv executable is available on Windows or WSL; no third-party player was installed or downloaded. Therefore real mpv playback, physical audio, shell-close behavior with mpv and full `mzk p` online-to-audio acceptance remain **blocked/unverified**.
 
@@ -85,7 +85,7 @@ cargo test --locked --features test-support --test real_mpv -- --ignored --nocap
 
 The second test validates decoder/IPC/replacement/EOF with local generated silence, not the Jamendo service or audible output. Never label its result as online playback. For end-to-end manual acceptance: set a registered ID, run `mzk p`, record the actual attributed track and diagnostics, confirm audio, close the terminal, run another command from a fresh terminal, then confirm EOF exit and subsequent stale-state recovery. Inspect only the exact journaled PID/token when stopping a test.
 
-## Performance and request accounting
+### Performance and request accounting
 
 Synthetic normal selection measured one application API request; empty long-input selection measured at most two; short input measured one. Zero URL-resolution requests. Audio HTTP requests made by mpv are outside these counts. No fake or cached times are substituted for real playback.
 
@@ -97,7 +97,7 @@ English and Chinese READMEs were rendered through GitHub's GFM API and inspected
 
 Diagnostics on success report search_ms (including fallback and scoring), resolve_ms=0 (no resolver call), launch_ms (OS creation only), confirm_ms (IPC readiness/replacement) and time_to_playing_ms (invocation work through confirmation), plus api_requests and reused. Cold-start version checking belongs to total time, not launch_ms. Version detection itself launches a short-lived mpv process, not a second audio player. Capture cold and reused samples separately; preserve real elapsed values and sample counts.
 
-## Known limits and safety boundaries
+### Known limits and safety boundaries
 
 - There is no proof of speaker output or an assurance against failures after confirmation.
 - A player with conflicting identity fails closed; there is no process-name kill, watchdog, rollback or transactional switch.
