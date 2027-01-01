@@ -4,18 +4,18 @@
 
 [English](README.md) · [发行版本](https://github.com/styayur/mzk/releases) · [验证记录](docs/VERIFICATION.md)
 
-下载 [0.1.0-alpha.4 ZIP](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.4)（Windows 或 Linux x86-64）。当前为 **Alpha** 版，Windows 程序未签名。解压前请核对 SHA-256。使用命令行时，将解压目录加入 PATH。
+下载 [0.1.0-alpha.4 ZIP](https://github.com/styayur/mzk/releases/tag/v0.1.0-alpha.4)（Windows 或 Linux x86-64）。当前为 **Alpha** 版，Windows 程序未签名。同时下载对应的 `.sha256` 文件，确认其中的摘要与 ZIP 文件的 SHA-256 一致后再解压。使用命令行时，将解压目录加入 PATH。
 
 ## 安装 mpv
 
-安装可信的 [mpv](https://mpv.io/installation/) **0.40 或更新版本**，需要音频输出和 JSON IPC。将目录加入 PATH，或把 `MZK_MPV` 设为可执行文件的绝对路径。Windows 可用「编辑账户的环境变量」设置，修改后重新启动 mzk。程序不下载也不附带 mpv。
+安装可信的 [mpv](https://mpv.io/installation/) **0.40 或更新版本**，需要音频输出和 JSON IPC。将 mpv 所在目录的绝对路径加入 PATH，或把 `MZK_MPV` 设为可执行文件的绝对路径。Windows 可用「编辑账户的环境变量」设置，修改后重新启动 mzk。程序不下载也不附带 mpv。
 
 ## 从桌面开始
 
 ![Windows 托盘窗口中的本地曲库与播放控件](docs/tray.png)
 
 1. 双击 `mzk-tray.exe`。在「本地曲库」点「添加目录」选择自己的音乐文件夹。无需终端、账号或 Jamendo ID。也可以从任意 Windows 终端运行 `mzk tray`。
-2. 输入歌名、歌手或专辑后回车，双击结果播放。输入框留空再搜索可重新扫描全部目录。「上一首」「下一首」在本页按顺序切换，「本地随机」从全部本地歌曲中抽取一首。每次播放一首，结束后 mpv 自动退出。
+2. 输入歌名、歌手或专辑后回车，双击结果播放。输入框留空再搜索可重新扫描全部目录。「上一首」「下一首」在本页循环切换，「本地随机」从全部本地歌曲中抽取一首。每次播放一首，结束后 mpv 自动退出。
 3. 关闭窗口或按 Esc 收起到通知区域。左键托盘图标或再次启动可打开曲库，右键可控制播放。选择「退出托盘」会保留当前播放。要停止音乐，请先点「停止」。
 
 界面根据 Windows 显示语言使用中文或英文。托盘不自动开机启动。配置 Jamendo 后，可以用下拉框切换到在线搜索、周热门或标签，查看署名和授权链接。
@@ -59,7 +59,7 @@ Linux 可用 `mzk library add "$HOME/Music"`。每页 40 首，编号从 1 开�
 
 `mzk p` 按原始 Unicode 文本搜索，按字符重合、连续片段、编辑距离和子序列评分，再加权随机选曲。没有合格结果时最多追加一次片段搜索。没有语义推断。整段输入须作为一个参数传入，例如 `mzk p -- "--help"`。拒绝空白、超过 256 个字素簇或 4096 个 UTF-8 字节的搜索词。
 
-设置 `MZK_JAMENDO_RETRY=1` 可让 `mzk p` 对临时错误[重试一次元数据查询](docs/PROVIDER.md)。播放器操作不会重试。
+设置 `MZK_JAMENDO_RETRY=1` 可让 `mzk p` 对临时错误[重试一次元数据查询](docs/PROVIDER.md)。原搜索与片段搜索共用这一次机会。播放器操作不会重试。
 
 ## 从源码构建与测试
 
@@ -84,4 +84,4 @@ cargo build --release --locked --bin mzk-tray
 - 播放前会验证进程身份和 IPC。切歌失败可能中断旧曲，无回滚或无缝切换保证。确认播放表示 mpv 已解码、路径匹配且未暂停或空闲，不能证明扬声器发声。遇到损坏的状态或身份冲突，请按[安全与恢复说明](SECURITY.md)检查，切勿批量终止 mpv。
 - CLI 成功返回 0，运行错误返回 1，参数错误返回 2。`MZK_DIAGNOSTICS=1` 可输出播放阶段耗时、请求次数和复用状态。反馈问题请在 [Issues](https://github.com/styayur/mzk/issues) 附上系统、mpv 版本和脱敏指标。
 
-一方代码和文档使用 [MIT](LICENSE)。音乐、mpv 和其他依赖各自遵循原有许可，详见[第三方说明](THIRD_PARTY.md)。
+项目自有的代码和文档采用 [MIT](LICENSE)。音乐、mpv 和其他依赖各自遵循原有许可，详见[第三方说明](THIRD_PARTY.md)。
